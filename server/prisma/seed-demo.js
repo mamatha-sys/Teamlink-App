@@ -69,7 +69,7 @@ const orbit = await change(async (tx) => tx.client.create({ data: { code: await 
 
 async function job(client, title, location, experience, salaryText, openToAll, partners) {
   return change(async (tx) => tx.requirement.create({
-    data: { code: await nextCode(tx, 'job', 'JOB', 4), clientId: client.id, title, location, experience, salaryText, openToAll, openings: 3, createdById: staff.recruiter.id, description: `We are looking for a ${title.toLowerCase()} in ${location}.`, shares: { create: partners.map((p) => ({ partnerId: p.id })) } },
+    data: { code: await nextCode(tx, 'job', 'JOB', 4), clientId: client.id, title, location, experience, salaryText, openToAll, openings: 3, createdById: staff.recruiter.id, description: `Role: ${title.toLowerCase()}, based in ${location}. Five working days a week.`, shares: { create: partners.map((p) => ({ partnerId: p.id })) } },
   }));
 }
 const sales = await job(sunrise, 'Area Sales Manager', 'Hyderabad', '5 to 8 years', '₹8 to 12 lakh', true, [fr, fr2]);
