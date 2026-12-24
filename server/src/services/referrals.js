@@ -124,6 +124,7 @@ export async function newConsentLink(tx, ctx, applicationId) {
   const app = await tx.application.findUnique({ where: { id: applicationId }, include: { candidate: true, requirement: true } });
   if (!app) throw notFound();
   if (['REJECTED', 'LEFT', 'JOINED'].includes(app.stage)) throw conflict('This application is past the consent step.');
+  if (app.frozen) throw conflict(`This application is frozen: ${app.frozenReason}.`);
   if (await consentOf(tx, app.id) === 'GIVEN') throw conflict('The candidate has already agreed.');
   const token = randomToken();
   await tx.consentRequest.updateMany({ where: { applicationId, status: 'PENDING' }, data: { expiresAt: new Date() } });
