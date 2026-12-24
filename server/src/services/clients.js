@@ -1,0 +1,202 @@
+// Client partners: leads, agreements, and what share of a joining the partner earns.
+import { policy } from '../config.js';
+import { nextCode } from '../db.js';
+import { audit } from '../lib/audit.js';
+import { addDays, quarterStart, today, yearNumber, ymd } from '../lib/dates.js';
+import { bad, conflict, notFound } from '../lib/errors.js';
+import { companyKey, domainKey, phoneKey } from '../lib/normalize.js';
+
+export const panOfGstin = (gstin) => (gstin ? gstin.slice(2, 12) : null);
+
+// The company as a group: the PAN catches another state's GSTIN.
+function sameCompany({ companyName, pan, gstin, domain, phone }) {
+  const or = [{ nameKey: companyKey(companyName) }];
+  const anyPan = pan ?? panOfGstin(gstin);
+  if (anyPan) or.push({ pan: anyPan });
+  if (domainKey(domain)) or.push({ domain: domainKey(domain) });
+  if (phoneKey(phone)) or.push({ phoneKey: phoneKey(phone) });
+  return { OR: or };
+}
+export const clientMatches = (tx, company) => tx.client.findMany({ where: sameCompany(company) });
+
+// Ownership lasts while there is business: 12 months without an invoice ends it.
+export async function clientOwner(tx, clientId, on = new Date()) {
+  const claim = await tx.ownershipClaim.findFirst({ where: { subjectType: 'CLIENT', subjectId: clientId, status: 'ACTIVE' }, include: { partner: true } });
+  if (!claim || claim.endsAt >= on) return claim;
+  if (claim.endsAt < new Date()) await tx.ownershipClaim.update({ where: { id: claim.id }, data: { status: 'REVOKED', decisionNote: 'Ownership period ended' } });
+  return null;
+}
+
+// ---- leads -----------------------------------------------------------------------------
+// 90 days of protection, a client meeting within 21, then 180 days before the same partner may try again.
+export async function expireLeads(tx) {
+  const now = new Date();
+  const rows = await tx.clientLead.findMany({ where: { status: 'ACCEPTED' } });
+  for (const l of rows) {
+    const meetingBy = addDays(l.reviewedAt, policy.leadMeetingDays);
+    const ended = l.protectedUntil < now ? l.protectedUntil : !l.meetingOn && meetingBy < now ? meetingBy : null;
+    if (!ended) continue;
+    await tx.clientLead.update({ where: { id: l.id }, data: { status: 'EXPIRED', closedAt: ended } });
+    await tx.ownershipClaim.updateMany({ where: { subjectType: 'CLIENT', subjectId: l.clientId, partnerId: l.partnerId, status: 'ACTIVE', clockStart: null }, data: { status: 'REVOKED', decisionNote: 'Lead expired' } });
+    await audit(tx, { actorName: 'System' }, 'Client lead expired', 'ClientLead', l.id, l.code);
+  }
+}
+
+export async function createLead(tx, ctx, partner, d) {
+  await expireLeads(tx);
+  const paidBefore = await tx.commissionEntry.findFirst({ where: { partnerId: partner.id, lines: { some: { active: true, payout: { status: 'PAID' } } } } });
+  const limit = paidBefore ? policy.openLeadsAfterFirstPaid : policy.openLeads;
+  if (await tx.clientLead.count({ where: { partnerId: partner.id, status: { in: ['SUBMITTED', 'ACCEPTED'] } } }) >= limit) throw conflict(`You can have ${limit} open companies at one time.`);
+  const company = { ...d, pan: d.pan ?? panOfGstin(d.gstin) };
+  if (!company.pan) throw bad("Enter the company's PAN or GSTIN.", 'pan');
+  if (d.pan && d.gstin && panOfGstin(d.gstin) !== d.pan) throw bad('This GSTIN does not belong to this PAN.', 'gstin');
+  const mine = await tx.clientLead.findMany({ where: { partnerId: partner.id, ...sameCompany(company) } });
+  if (mine.some((l) => ['SUBMITTED', 'ACCEPTED', 'SIGNED'].includes(l.status))) throw conflict('You already sent this company.');
+  const cooling = mine.find((l) => l.closedAt && l.closedAt > addDays(new Date(), -policy.leadCooldownDays));
+  if (cooling) throw conflict(`Your time with this company ended. You can send it again after ${ymd(addDays(cooling.closedAt, policy.leadCooldownDays))}.`);
+  for (const c of await clientMatches(tx, company)) {
+    const recent = c.lastContactOn && c.lastContactOn > addDays(today(), -policy.clientContactDays);
+    if (recent || await clientOwner(tx, c.id)) throw conflict('TeamLink is already working with this company.');
+  }
+  const { companyName, ...rest } = company;
+  const row = await tx.clientLead.create({
+    data: { ...rest, companyName, code: await nextCode(tx, 'lead', 'LEAD', 4), partnerId: partner.id, nameKey: companyKey(companyName), domain: domainKey(d.domain), phoneKey: phoneKey(d.phone) },
+  });
+  await audit(tx, ctx, 'Client lead received', 'ClientLead', row.id, `${row.code}: ${companyName}`);
+  return row;
+}
+
+export async function acceptLead(tx, ctx, leadId, { clientId, isGovernment, note }) {
+  await expireLeads(tx);
+  const lead = await tx.clientLead.findUnique({ where: { id: leadId } });
+  if (!lead) throw notFound();
+  if (lead.status !== 'SUBMITTED') throw conflict('This client lead was already decided.');
+  let client;
+  if (clientId) {
+    client = await tx.client.findUnique({ where: { id: clientId } });
+    if (!client) throw notFound('Client not found.');
+    if (client.lastContactOn && client.lastContactOn > addDays(today(), -policy.clientContactDays)) throw conflict('TeamLink has been in contact with this client in the last 24 months.');
+    if (await clientOwner(tx, client.id)) throw conflict('Another partner already owns this client.');
+  } else {
+    const known = await tx.client.findFirst({ where: { OR: [{ pan: lead.pan }, ...(lead.gstin ? [{ gstin: lead.gstin }] : [])] } });
+    if (known) throw conflict(`This is ${known.name} (${known.code}). Reject the lead, or link it to that client.`);
+    client = await tx.client.create({
+      data: { code: await nextCode(tx, 'client', 'CLI', 4), name: lead.companyName, nameKey: lead.nameKey, pan: lead.pan, gstin: lead.gstin, domain: lead.domain, contactName: lead.contactName, phone: lead.phone, phoneKey: lead.phoneKey, email: lead.email, city: lead.city, isGovernment: !!isGovernment },
+    });
+  }
+  const protectedUntil = addDays(new Date(), policy.leadProtectionDays);
+  await tx.ownershipClaim.create({ data: { subjectType: 'CLIENT', subjectId: client.id, partnerId: lead.partnerId, status: 'ACTIVE', endsAt: protectedUntil, reactivation: client.invoicedBefore, decidedById: ctx.user.id, decidedAt: new Date(), decisionNote: note } });
+  await tx.clientLead.update({ where: { id: lead.id }, data: { status: 'ACCEPTED', clientId: client.id, protectedUntil, reviewNote: note, reviewedById: ctx.user.id, reviewedAt: new Date() } });
+  await audit(tx, ctx, 'Client lead accepted', 'ClientLead', lead.id, `${lead.code} is ${client.code}, protected until ${ymd(protectedUntil)}`);
+  return client;
+}
+
+export async function progressLead(tx, ctx, leadId, { meetingOn, extend, note }) {
+  await expireLeads(tx);
+  const l = await tx.clientLead.findUnique({ where: { id: leadId } });
+  if (!l) throw notFound();
+  if (l.status !== 'ACCEPTED') throw conflict('This lead is not open.');
+  if (extend && l.extendedAt) throw conflict('This lead was already extended once.');
+  const protectedUntil = extend ? addDays(l.protectedUntil, policy.leadExtensionDays) : l.protectedUntil;
+  await tx.clientLead.update({ where: { id: l.id }, data: { meetingOn: meetingOn ?? l.meetingOn, protectedUntil, extendedAt: extend ? new Date() : l.extendedAt } });
+  if (extend) await tx.ownershipClaim.updateMany({ where: { subjectType: 'CLIENT', subjectId: l.clientId, partnerId: l.partnerId, status: 'ACTIVE' }, data: { endsAt: protectedUntil } });
+  await audit(tx, ctx, extend ? 'Lead extended, proposal sent' : 'Client meeting recorded', 'ClientLead', l.id, `${l.code}: ${note ?? ymd(meetingOn)}`);
+}
+
+// ---- agreements ----------------------------------------------------------------------------
+export const capMaxBp = (a) => ({ NONE: 0, FLAT: a.capFlatBp, STEP: policy.capRates[a.capLevel]?.[0] })[a.capPlan];
+
+export async function proposeAgreement(tx, ctx, clientId, d, fileRow) {
+  if (!await tx.client.findUnique({ where: { id: clientId } })) throw notFound('Client not found.');
+  if (d.capPlan === 'FLAT' && !d.capFlatBp) throw bad("Enter the client partner's percent.", 'capFlat');
+  const total = d.referralShareBp + capMaxBp(d);
+  if (total > policy.poolCapBp) throw bad(`Shares add up to ${total / 100}%. They can never be above ${policy.poolCapBp / 100}% of the fee.`, 'referralShare');
+  const { min, max } = policy.replacementDays;
+  if ((d.replacementDays < min || d.replacementDays > max) && !d.exceptionReason) throw bad(`The replacement period is ${min} to ${max} days. For anything else, write the reason for the Super Admin.`, 'replacementDays');
+  const owner = await clientOwner(tx, clientId);
+  if (owner && d.capPlan !== 'NONE' && !d.capDisclosure) throw bad("The client's signatory must sign the partner disclosure first.", 'capDisclosure');
+  const file = await tx.storedFile.create({ data: fileRow });
+  const last = await tx.clientAgreement.findFirst({ where: { clientId }, orderBy: { version: 'desc' } });
+  const a = await tx.clientAgreement.create({ data: { ...d, clientId, fileId: file.id, version: (last?.version ?? 0) + 1, createdById: ctx.user.id } });
+  await audit(tx, ctx, 'Client agreement entered', 'ClientAgreement', a.id, describe(a));
+  return a;
+}
+const describe = (a) => `v${a.version}: fee ${a.feeBp / 100}%, replacement ${a.replacementDays} days, referral share ${a.referralShareBp / 100}%, client partner ${a.capPlan === 'STEP' ? `level ${a.capLevel}` : a.capPlan === 'FLAT' ? `${a.capFlatBp / 100}%` : 'none'}${a.exceptionReason ? `, exception: ${a.exceptionReason}` : ''}`;
+
+export async function decideAgreement(tx, ctx, id, approve) {
+  const a = await tx.clientAgreement.findUnique({ where: { id } });
+  if (!a) throw notFound();
+  if (a.status !== 'DRAFT') throw conflict('This agreement was already decided.');
+  if (a.createdById === ctx.user.id) throw conflict('You entered this agreement, so another person must check it.');
+  await tx.clientAgreement.update({ where: { id }, data: { status: approve ? 'APPROVED' : 'REJECTED', decidedById: ctx.user.id, decidedAt: new Date() } });
+  await audit(tx, ctx, approve ? 'Client agreement approved' : 'Client agreement rejected', 'ClientAgreement', id, describe(a));
+  if (!approve) return;
+  const claim = await clientOwner(tx, a.clientId);
+  if (!claim) return;
+  // Signing starts the partner's clock. A renewal does not restart it.
+  await tx.ownershipClaim.update({ where: { id: claim.id }, data: { clockStart: claim.clockStart ?? a.signedOn, endsAt: claim.clockStart ? claim.endsAt : addDays(a.signedOn, policy.clientIdleDays) } });
+  await tx.clientLead.updateMany({ where: { clientId: a.clientId, partnerId: claim.partnerId, status: 'ACCEPTED' }, data: { status: 'SIGNED' } });
+}
+
+// ---- the client partner's rate ------------------------------------------------------------------
+// Notice given, 30 days passed, and no follow-up since: the partner is no longer active on this client.
+export async function capInactive(tx, claim, on) {
+  if (!claim.noticeOn || on <= addDays(claim.noticeOn, policy.noticeDays)) return false;
+  return !await tx.followUp.findFirst({ where: { partnerId: claim.partnerId, invoice: { clientId: claim.subjectId }, doneOn: { gte: claim.noticeOn, lte: addDays(claim.noticeOn, policy.noticeDays) } } });
+}
+
+// Worked out for the year in which the candidate joins, not the year they were sent.
+export async function capTerms(tx, client, agreement, feeBp, joiningDate) {
+  const none = { capPartnerId: null, capBp: null, capLateBp: null, capYear: null };
+  const claim = await clientOwner(tx, client.id, joiningDate);
+  if (!claim || client.isGovernment || agreement.capPlan === 'NONE') return none;
+  const year = yearNumber(claim.clockStart ?? joiningDate, joiningDate);
+  const step = (level) => policy.capRates[level][Math.min(year, 3) - 1];
+  let bp = agreement.capPlan === 'FLAT' ? agreement.capFlatBp : step(agreement.capLevel);
+  let late = agreement.capPlan === 'STEP' && agreement.capLevel > 1 ? step(agreement.capLevel - 1) : bp / 2;
+  if (claim.reactivation) {
+    bp = joiningDate <= addDays(claim.clockStart ?? joiningDate, policy.capReactivationDays) ? policy.capReactivationBp : 0;
+    late = bp / 2;
+  }
+  if (feeBp < policy.minFeeBp) { bp /= 2; late /= 2; }
+  if ((year > 3 || agreement.capPlan === 'FLAT') && await capInactive(tx, claim, joiningDate)) { bp = 0; late = 0; }
+  return { capPartnerId: claim.partnerId, capBp: Math.floor(bp), capLateBp: Math.floor(late), capYear: year };
+}
+
+// Marginal: only joinings above a step get the higher rate.
+export async function slabFor(tx, partnerId, joiningDate) {
+  const before = await tx.application.count({ where: { partnerId, joiningDate: { gt: addDays(joiningDate, -policy.slabDays), lte: joiningDate } } });
+  return policy.slabs.find((s) => before + 1 <= s.upTo).addBp;
+}
+
+// ---- payment follow-up ---------------------------------------------------------------------------
+export async function recordFollowUp(tx, ctx, partner, invoiceId, { how, outcome }) {
+  const inv = await tx.clientInvoice.findUnique({ where: { id: invoiceId } });
+  const claim = inv && await clientOwner(tx, inv.clientId);
+  if (!claim || claim.partnerId !== partner.id) throw notFound();
+  await tx.followUp.create({ data: { invoiceId, partnerId: partner.id, how, outcome, doneOn: today() } });
+  await audit(tx, ctx, 'Payment follow-up', 'ClientInvoice', invoiceId, `${inv.number}, ${how.toLowerCase()}: ${outcome}`);
+}
+
+// How many of the last two full quarters had an invoice unpaid on its due date, and no follow-up.
+export async function missedQuarters(tx, claim) {
+  let missed = 0;
+  for (const back of [1, 2]) {
+    const from = quarterStart(today(), back);
+    const due = await tx.clientInvoice.findMany({ where: { clientId: claim.subjectId, dueOn: { gte: from, lt: quarterStart(today(), back - 1) } }, include: { payments: true, followUps: { where: { partnerId: claim.partnerId } } } });
+    const unpaid = (i) => i.payments.filter((p) => p.receivedOn <= i.dueOn).reduce((n, p) => n + p.amount, 0) < i.total;
+    if (due.some((i) => unpaid(i) && !i.followUps.length)) missed += 1;
+  }
+  return missed;
+}
+
+export async function giveNotice(tx, ctx, clientId) {
+  const claim = await clientOwner(tx, clientId);
+  if (!claim) throw notFound();
+  if (claim.noticeOn && addDays(claim.noticeOn, policy.noticeDays) > today()) throw conflict('A notice is already running.');
+  if (await missedQuarters(tx, claim) < 2) throw conflict('Notice needs two quarters in a row without follow-up.');
+  await tx.ownershipClaim.update({ where: { id: claim.id }, data: { noticeOn: today() } });
+  const c = await tx.client.findUnique({ where: { id: clientId } });
+  await tx.partnerNotice.create({ data: { partnerId: claim.partnerId, text: `No payment follow-up was recorded for ${c.name} in the last two quarters. Record one within ${policy.noticeDays} days, or your commission on this client will stop.`, replyBy: addDays(today(), policy.noticeDays), createdById: ctx.user.id } });
+  await audit(tx, ctx, 'Inactivity notice given', 'Client', clientId, claim.partner.code);
+}

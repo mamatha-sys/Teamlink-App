@@ -5,13 +5,14 @@ import { policy } from '../config.js';
 import { change, db, nextCode } from '../db.js';
 import { audit } from '../lib/audit.js';
 import { decrypt, encrypt, referralCode } from '../lib/crypto.js';
+import { addDays, today, ymd } from '../lib/dates.js';
 import { AppError, bad, conflict, notFound } from '../lib/errors.js';
 import { emailKey, phoneKey } from '../lib/normalize.js';
 import { matchCode, newSecret } from '../lib/totp.js';
-import { email, optText, parse, password, phone, text, yes, z } from '../lib/validate.js';
+import { day, email, optText, parse, password, phone, text, yes, z } from '../lib/validate.js';
 import { limit } from '../middleware/limits.js';
 import { MFA_ROLES, signedIn } from '../middleware/auth.js';
-import { checkPartnerContact } from '../services/fraud.js';
+import { checkDevice, signal, staffMatch } from '../services/fraud.js';
 import { areaOf, clearCookie, endSessions, startSession } from '../services/sessions.js';
 
 export const hashPassword = (p) => bcrypt.hash(p, 12);
@@ -29,30 +30,39 @@ function profile(user, s) {
 
 // ---- partner registration ----------------------------------------------------
 const registration = z.object({
-  role: z.enum(['CAP', 'FR', 'CR'], { error: 'Choose how you want to work with TeamLink.' }),
-  name: text('your full name'), phone, email, city: optText(80), password,
+  role: z.enum(['CAP', 'FR', 'CR', 'CORP'], { error: 'Choose how you want to work with TeamLink.' }),
+  name: text('your full name, as on your PAN'), dob: day('your date of birth'), phone, email, city: optText(80), password,
+  notRelated: yes('You can join only if you are not a TeamLink employee, a recent employee or a relative of one.'),
   terms: yes('Please accept the partner terms.'),
 });
 
 authRouter.post('/partner/register', limit('register', 10, 60), async (req, res) => {
   const d = parse(registration, req.body);
+  if (d.dob > addDays(today(), -18 * 365.25)) throw bad('You must be 18 or older.', 'dob');
   const passwordHash = await hashPassword(d.password);
-  const ctx = { actorName: `${d.name} (new partner)`, ip: req.ip };
-  await change(async (tx) => {
+  const ctx = { actorName: `${d.name} (new partner)`, ip: req.ip, deviceId: req.deviceId };
+  const staff = await change(async (tx) => {
+    const related = await staffMatch(tx, { phoneKey: phoneKey(d.phone), email: d.email });
+    if (related) {
+      await signal(tx, ctx, { code: 'STAFF_CONTACT', key: `${phoneKey(d.phone)}:${ymd(today())}`, evidence: `${d.name} tried to register with the phone or email of ${related}` });
+      return true;
+    }
     const taken = await tx.partner.findFirst({ where: { OR: [{ phoneKey: phoneKey(d.phone) }, { emailKey: emailKey(d.email) }] } })
       || await tx.user.findUnique({ where: { email: d.email } });
     if (taken) throw conflict('An account with this phone or email already exists. Sign in instead, or contact TeamLink.');
     const partner = await tx.partner.create({
       data: {
-        code: await nextCode(tx, 'partner', 'PTR', 4), role: d.role, name: d.name, phone: d.phone, phoneKey: phoneKey(d.phone), email: d.email, emailKey: emailKey(d.email), city: d.city,
-        tdsBp: policy.defaultTdsBp, referralCode: referralCode(), termsVersion: policy.partnerTermsVersion, termsAt: new Date(),
+        code: await nextCode(tx, 'partner', 'PTR', 4), role: d.role, name: d.name, dob: d.dob, phone: d.phone, phoneKey: phoneKey(d.phone), email: d.email, emailKey: emailKey(d.email), city: d.city,
+        tdsBp: policy.defaultTdsBp, referralCode: referralCode(), termsVersion: policy.partnerTermsVersion, termsAt: new Date(), declaredAt: new Date(),
       },
     });
     const user = await tx.user.create({ data: { name: d.name, email: d.email, phoneKey: phoneKey(d.phone), passwordHash, role: d.role, partnerId: partner.id } });
     await audit(tx, ctx, 'Partner registered', 'Partner', partner.id, `${partner.code}: ${d.role}`);
-    await checkPartnerContact(tx, ctx, partner);
     await startSession(tx, res, req, user, false);
+    await checkDevice(tx, ctx, partner, req.deviceId);
+    return false;
   });
+  if (staff) throw new AppError(403, 'This registration cannot be accepted. Contact TeamLink.');
   res.status(201).json({ ok: true });
 });
 
@@ -86,6 +96,7 @@ authRouter.post('/:area/login', limit('login', 20, 15), async (req, res) => {
   await change(async (tx) => {
     await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), ...(user.mfaEnabledAt ? {} : { failedLogins: 0 }) } });
     await startSession(tx, res, req, user, false);
+    if (user.partner) await checkDevice(tx, { user, ip: req.ip }, user.partner, req.deviceId);
     await audit(tx, { user, ip: req.ip }, 'Signed in', 'User', user.id, user.mfaEnabledAt ? 'Password accepted, code still needed' : null);
   });
   res.json(profile(user, { mfaPassed: false }));

@@ -2,7 +2,7 @@ import { config, policy } from '../config.js';
 import { db } from '../db.js';
 import { randomToken, sha256 } from '../lib/crypto.js';
 
-export const PARTNER_ROLES = ['CAP', 'FR', 'CR'];
+export const PARTNER_ROLES = ['CAP', 'FR', 'CR', 'CORP'];
 export const areaOf = (user) => (user.partnerId ? 'partner' : 'staff');
 
 const cookieName = (area) => `${config.production ? '__Host-' : ''}tl_${area}`;
@@ -12,7 +12,7 @@ export async function startSession(tx, res, req, user, mfaPassed) {
   const token = randomToken();
   const expiresAt = new Date(Date.now() + policy.sessionHours * 3_600_000);
   await tx.session.create({
-    data: { id: sha256(token), userId: user.id, mfaPassed, expiresAt, ip: req.ip, userAgent: String(req.get('user-agent') || '').slice(0, 200) },
+    data: { id: sha256(token), userId: user.id, mfaPassed, expiresAt, ip: req.ip, deviceId: req.deviceId, userAgent: String(req.get('user-agent') || '').slice(0, 200) },
   });
   res.cookie(cookieName(areaOf(user)), token, { ...cookieOptions, expires: expiresAt });
 }

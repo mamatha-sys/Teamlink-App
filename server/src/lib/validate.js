@@ -22,6 +22,7 @@ export const optEmail = z.preprocess((v) => blank(clean(v)), email.optional());
 
 const upper = (v) => (typeof v === 'string' ? v.replace(/\s+/g, '').toUpperCase() : v);
 export const pan = z.preprocess(upper, z.string({ error: 'Enter the PAN.' }).regex(PAN, 'Enter a correct PAN, like ABCDE1234F.'));
+export const optPan = z.preprocess((v) => blank(upper(v)), z.string().regex(PAN, 'Enter a correct PAN, like ABCDE1234F.').optional());
 export const optGstin = z.preprocess((v) => blank(upper(v)), z.string().regex(GSTIN, 'Enter a correct 15-character GSTIN.').optional());
 export const ifsc = z.preprocess(upper, z.string({ error: 'Enter the IFSC.' }).regex(IFSC, 'Enter a correct IFSC, like HDFC0001234.'));
 export const account = z.preprocess(upper, z.string({ error: 'Enter the account number.' }).regex(/^\d{9,18}$/, 'Enter a correct account number (9 to 18 digits).'));
@@ -34,6 +35,10 @@ export const money = (label) => z.preprocess(
   z.number({ error: `Enter ${label} in rupees.` }).positive(`Enter ${label} in rupees.`)
     .transform((v) => Math.round(v * 100)).refine((v) => v <= MAX_PAISE, `${label} is above the ₹2 crore limit.`),
 );
+export const optMoney = (label) => z.preprocess(blank, money(label).optional());
+export const percent = (label, min = 0.01, max = 100) => z.preprocess((v) => (typeof v === 'string' ? Number(v.replace('%', '').trim() || NaN) : v), z.number({ error: `Enter ${label}.` }).min(min, `Enter ${label}.`).max(max, `${label} cannot be above ${max}%.`)).transform((v) => Math.round(v * 100));
+export const count = (label, min, max) => z.preprocess((v) => (typeof v === 'string' ? Number(v.trim() || NaN) : v), z.number({ error: `Enter ${label}.` }).int(`Enter ${label}.`).min(min, `Enter ${label}.`).max(max, `${label} is too high.`));
+export const optDay = z.preprocess(blank, z.string().refine((v) => parseDay(v), 'Pick a date.').transform(parseDay).optional());
 export const yes = (message) => z.preprocess((v) => v === true || v === 'true' || v === 'on', z.literal(true, { error: message }));
 export const bool = z.preprocess((v) => v === true || v === 'true' || v === 'on', z.boolean());
 export const id = z.string().min(1).max(60);

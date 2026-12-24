@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { db } from './db.js';
+import { randomToken } from './lib/crypto.js';
 import { AppError, forbidden, notFound } from './lib/errors.js';
 import { limit } from './middleware/limits.js';
 import { authRouter } from './routes/auth.js';
@@ -38,6 +39,13 @@ export function createApp() {
     next();
   });
   api.use(express.json({ limit: '100kb' }), cookieParser());
+  api.use((req, res, next) => {
+    // Recognises a browser again, to notice one person behind two roles. It opens nothing.
+    const known = req.cookies.tl_device;
+    req.deviceId = /^[\w-]{22}$/.test(known ?? '') ? known : randomToken(16);
+    if (known !== req.deviceId) res.cookie('tl_device', req.deviceId, { httpOnly: true, sameSite: 'strict', secure: config.production, maxAge: 365 * 86_400_000 });
+    next();
+  });
   api.use('/auth', authRouter);
   api.use('/public', publicRouter);
   api.use('/partner', partnerRouter);

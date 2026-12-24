@@ -1,7 +1,7 @@
 import { AppError, forbidden } from '../lib/errors.js';
 import { readSession } from '../services/sessions.js';
 
-export const MFA_ROLES = ['SUPER_ADMIN', 'FINANCE', 'FRAUD_REVIEWER'];
+export const MFA_ROLES = ['SUPER_ADMIN', 'RECRUITER', 'FINANCE', 'FRAUD_REVIEWER'];
 
 const signedOut = () => new AppError(401, 'Please sign in again.', { signedOut: true });
 
@@ -12,7 +12,7 @@ export function signedIn(area, { beforeSetup = false } = {}) {
     req.session = s;
     req.user = s.user;
     req.partner = s.user.partner;
-    req.ctx = { user: s.user, ip: req.ip };
+    req.ctx = { user: s.user, ip: req.ip, deviceId: req.deviceId };
     if (!beforeSetup) {
       if (s.user.mfaEnabledAt && !s.mfaPassed) throw new AppError(403, 'Enter your sign-in code first.', { step: 'code' });
       if (s.user.mustChangePassword) throw new AppError(403, 'Choose a new password first.', { step: 'password' });

@@ -10,3 +10,13 @@ export function parseDay(text) {
   const d = new Date(`${text}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && ymd(d) === text ? d : null;
 }
+export const later = (a, b) => (a > b ? a : b);
+
+// Completed years between two business dates, plus one: the first year is 1.
+export function yearNumber(start, date) {
+  const years = date.getUTCFullYear() - start.getUTCFullYear();
+  const before = date.getUTCMonth() < start.getUTCMonth() || (date.getUTCMonth() === start.getUTCMonth() && date.getUTCDate() < start.getUTCDate());
+  return Math.max(1, years - (before ? 1 : 0) + 1);
+}
+export const dayOfMonth = (date, d, addMonths = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + addMonths, d));
+export const quarterStart = (date, back = 0) => new Date(Date.UTC(date.getUTCFullYear(), Math.floor(date.getUTCMonth() / 3) * 3 - back * 3, 1));

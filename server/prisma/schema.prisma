@@ -20,12 +20,14 @@ enum Role {
   CAP
   FR
   CR
+  CORP
 }
 
 enum PartnerRole {
   CAP
   FR
   CR
+  CORP
 }
 
 enum UserStatus {
@@ -42,6 +44,7 @@ enum PartnerStatus {
 
 enum BankStatus {
   PENDING
+  CHECKED // the name at the bank matched; the Super Admin still has to approve
   VERIFIED
   REJECTED
   REPLACED
@@ -49,8 +52,10 @@ enum BankStatus {
 
 enum LeadStatus {
   SUBMITTED
-  ACCEPTED
+  ACCEPTED // registered and protected, agreement not signed yet
+  SIGNED
   REJECTED
+  EXPIRED
 }
 
 enum JobStatus {
@@ -59,9 +64,13 @@ enum JobStatus {
 }
 
 enum SubmissionOutcome {
+  WAITING // for the candidate's consent; nobody owns the candidate yet
+  REVIEW // staff must say whether this is someone we already have
   ACCEPTED
   DUPLICATE
   BLOCKED
+  REFUSED
+  EXPIRED
 }
 
 enum Stage {
@@ -95,17 +104,33 @@ enum ClaimStatus {
 
 enum DisputeStatus {
   OPEN
+  APPEALED
   UPHELD
   REJECTED
 }
 
-enum RuleBasis {
-  PERCENT_CTC
-  PERCENT_FEE
-  FIXED
+enum CapPlan {
+  NONE
+  STEP // 10 / 5 / 2.5% and so on, by level and year
+  FLAT
 }
 
-enum RuleStatus {
+enum FrTier {
+  SOURCING
+  FULL_CYCLE
+}
+
+enum ShareKind {
+  REFERRAL
+  CAP
+}
+
+enum Bucket {
+  MAIN
+  HELD // the 20% kept back from a flagged partner until day 180
+}
+
+enum ApprovalStatus {
   DRAFT
   APPROVED
   REJECTED
@@ -114,6 +139,9 @@ enum RuleStatus {
 enum EntryType {
   EARNED
   REVERSAL
+  CREDIT
+  HELD_BACK
+  RELEASE
 }
 
 enum PayoutStatus {
@@ -121,12 +149,6 @@ enum PayoutStatus {
   APPROVED
   PAID
   CANCELLED
-}
-
-enum Severity {
-  LOW
-  MEDIUM
-  HIGH
 }
 
 enum CaseStatus {
@@ -157,10 +179,24 @@ model User {
 
   // Staff only: keyed hash of their salary account, used to spot a partner
   // being paid into an employee's account. The number itself is never stored.
-  bankHash String?
+  bankHash   String?
+  disabledAt DateTime?
 
-  createdAt DateTime  @default(now())
+  createdAt DateTime        @default(now())
   sessions  Session[]
+  relatives StaffRelative[]
+}
+
+// Declared by staff: a relative cannot be a partner.
+model StaffRelative {
+  id       String @id @default(cuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id])
+  name     String
+  relation String
+  phoneKey String
+
+  @@index([phoneKey])
 }
 
 model Session {
@@ -170,38 +206,45 @@ model Session {
   mfaPassed  Boolean   @default(false)
   ip         String?
   userAgent  String?
+  deviceId   String?
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
   expiresAt  DateTime
   revokedAt  DateTime?
 
   @@index([userId])
+  @@index([deviceId])
 }
 
 model Partner {
-  id            String        @id @default(cuid())
-  code          String        @unique
-  role          PartnerRole
-  name          String
-  phone         String
-  phoneKey      String        @unique
-  email         String
-  emailKey      String        @unique
-  city          String?
-  panEnc        String?
-  panHash       String?       @unique // one person, one partner account
-  panLast4      String?
-  gstin         String?
-  gstRegistered Boolean       @default(false)
-  tdsBp         Int
-  referralCode  String        @unique
-  status        PartnerStatus @default(PENDING)
-  statusNote    String?
-  termsVersion  String
-  termsAt       DateTime
-  verifiedById  String?
-  verifiedAt    DateTime?
-  createdAt     DateTime      @default(now())
+  id             String        @id @default(cuid())
+  code           String        @unique
+  role           PartnerRole
+  name           String
+  phone          String
+  phoneKey       String        @unique
+  email          String
+  emailKey       String        @unique
+  city           String?
+  dob            DateTime      @db.Date
+  photoId        String?
+  panCheckedAt   DateTime? // PAN status looked up on the income tax portal
+  panCheckedById String?
+  panEnc         String?
+  panHash        String?       @unique // one person, one partner account
+  panLast4       String?
+  gstin          String?
+  gstRegistered  Boolean       @default(false)
+  tdsBp          Int
+  referralCode   String        @unique
+  status         PartnerStatus @default(PENDING)
+  statusNote     String?
+  termsVersion   String
+  termsAt        DateTime
+  declaredAt     DateTime // not staff, not a relative; asked again every year
+  verifiedById   String?
+  verifiedAt     DateTime?
+  createdAt      DateTime      @default(now())
 
   user         User?
   bankAccounts PartnerBankAccount[]
@@ -215,8 +258,24 @@ model Partner {
   payouts      Payout[]
   signals      FraudSignal[]
   cases        FraudCase[]
+  notices      PartnerNotice[]
+  followUps    FollowUp[]
 
   @@index([status])
+}
+
+model PartnerNotice {
+  id          String    @id @default(cuid())
+  partnerId   String
+  partner     Partner   @relation(fields: [partnerId], references: [id])
+  text        String
+  replyBy     DateTime  @db.Date
+  reply       String?
+  repliedAt   DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  @@index([partnerId])
 }
 
 model PartnerBankAccount {
@@ -229,6 +288,9 @@ model PartnerBankAccount {
   last4        String
   ifsc         String
   status       BankStatus @default(PENDING)
+  nameAtBank   String?
+  checkedById  String?
+  checkedAt    DateTime?
   usableFrom   DateTime?
   verifiedById String?
   verifiedAt   DateTime?
@@ -240,74 +302,114 @@ model PartnerBankAccount {
 }
 
 model Client {
-  id          String   @id @default(cuid())
-  code        String   @unique
-  name        String
-  nameKey     String
-  gstin       String?  @unique
-  domain      String?
-  contactName String?
-  phone       String?
-  phoneKey    String?
-  email       String?
-  city        String?
-  teamlinkRef String?
-  createdAt   DateTime @default(now())
+  id             String    @id @default(cuid())
+  code           String    @unique
+  name           String
+  nameKey        String
+  gstin          String?   @unique
+  pan            String? // the company's PAN: the same in every state's GSTIN
+  isGovernment   Boolean   @default(false)
+  lastContactOn  DateTime? @db.Date
+  invoicedBefore Boolean   @default(false)
+  domain         String?
+  contactName    String?
+  phone          String?
+  phoneKey       String?
+  email          String?
+  city           String?
+  teamlinkRef    String?
+  createdAt      DateTime  @default(now())
 
   leads        ClientLead[]
   requirements Requirement[]
   invoices     ClientInvoice[]
+  agreements   ClientAgreement[]
 
   @@index([nameKey])
   @@index([domain])
   @@index([phoneKey])
+  @@index([pan])
+}
+
+// What the client signed. One person enters it, the Super Admin checks it against the PDF.
+model ClientAgreement {
+  id              String         @id @default(cuid())
+  clientId        String
+  client          Client         @relation(fields: [clientId], references: [id])
+  version         Int
+  signedOn        DateTime       @db.Date
+  fileId          String
+  feeBp           Int
+  replacementDays Int
+  paymentDays     Int
+  referralShareBp Int
+  capPlan         CapPlan        @default(NONE)
+  capLevel        Int            @default(1)
+  capFlatBp       Int?
+  capDisclosure   Boolean        @default(false) // the client's signatory signed the partner disclosure
+  exceptionReason String?
+  status          ApprovalStatus @default(DRAFT)
+  createdById     String
+  decidedById     String?
+  decidedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  submissions     Submission[]
+  applications    Application[]
+
+  @@unique([clientId, version])
 }
 
 model ClientLead {
-  id           String     @id @default(cuid())
-  code         String     @unique
-  partnerId    String
-  partner      Partner    @relation(fields: [partnerId], references: [id])
-  companyName  String
-  nameKey      String
-  gstin        String?
-  domain       String?
-  contactName  String
-  phone        String
-  phoneKey     String
-  email        String?
-  city         String?
-  note         String?
-  status       LeadStatus @default(SUBMITTED)
-  clientId     String?
-  client       Client?    @relation(fields: [clientId], references: [id])
-  reviewNote   String? // staff only
-  reviewedById String?
-  reviewedAt   DateTime?
-  createdAt    DateTime   @default(now())
+  id             String     @id @default(cuid())
+  code           String     @unique
+  partnerId      String
+  partner        Partner    @relation(fields: [partnerId], references: [id])
+  companyName    String
+  nameKey        String
+  pan            String?
+  gstin          String?
+  domain         String?
+  contactName    String
+  phone          String
+  phoneKey       String
+  email          String?
+  city           String?
+  relationship   String // how the partner knows the decision maker
+  status         LeadStatus @default(SUBMITTED)
+  protectedUntil DateTime?
+  meetingOn      DateTime?  @db.Date
+  extendedAt     DateTime?
+  closedAt       DateTime?
+  clientId       String?
+  client         Client?    @relation(fields: [clientId], references: [id])
+  reviewNote     String? // staff only
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime   @default(now())
 
   @@index([partnerId])
   @@index([status])
 }
 
 model Requirement {
-  id             String    @id @default(cuid())
-  code           String    @unique
-  clientId       String
-  client         Client    @relation(fields: [clientId], references: [id])
-  title          String
-  department     String?
-  location       String?
-  experience     String?
-  salaryText     String?
-  description    String?
-  openings       Int       @default(1)
-  status         JobStatus @default(OPEN)
-  openToAll      Boolean   @default(false) // every CR, and the public referral page
-  showClientName Boolean   @default(false)
-  teamlinkRef    String?
-  createdById    String
-  createdAt      DateTime  @default(now())
+  id              String    @id @default(cuid())
+  code            String    @unique
+  clientId        String
+  client          Client    @relation(fields: [clientId], references: [id])
+  title           String
+  department      String?
+  location        String?
+  experience      String?
+  ctcFrom         Int // paise per year
+  ctcTo           Int
+  referralShareBp Int? // set by the Super Admin only, when this job differs from the agreement
+  description     String?
+  openings        Int       @default(1)
+  status          JobStatus @default(OPEN)
+  openToAll       Boolean   @default(false) // every CR, and the public referral page
+  teamlinkRef     String?
+  createdById     String
+  createdAt       DateTime  @default(now())
 
   shares       JobShare[]
   submissions  Submission[]
@@ -332,6 +434,8 @@ model Candidate {
   code        String   @unique
   name        String
   nameKey     String
+  dob         DateTime @db.Date
+  councilNo   String?
   phone       String
   phoneKey    String   @unique // two partners sending one person at once: the database picks one
   email       String
@@ -343,61 +447,106 @@ model Candidate {
 
   submissions  Submission[]
   applications Application[]
-  consents     ConsentRequest[]
 
   @@index([nameKey])
 }
 
-// Every attempt, including duplicates and blocked ones. Application is the accepted one.
+// People TeamLink itself has been in touch with. A partner cannot claim them for 180 days.
+model InternalContact {
+  id            String   @id @default(cuid())
+  phoneKey      String?  @unique
+  emailKey      String?  @unique
+  lastContactOn DateTime @db.Date
+}
+
+// Every attempt a partner makes. It becomes an Application when the candidate agrees.
 model Submission {
-  id             String            @id @default(cuid())
-  code           String            @unique
-  partnerId      String
-  partner        Partner           @relation(fields: [partnerId], references: [id])
-  requirementId  String
-  requirement    Requirement       @relation(fields: [requirementId], references: [id])
-  candidateId    String?
-  candidate      Candidate?        @relation(fields: [candidateId], references: [id])
-  applicationId  String?           @unique
-  application    Application?      @relation(fields: [applicationId], references: [id])
-  name           String
-  phone          String
-  email          String
-  note           String?
-  outcome        SubmissionOutcome
-  internalReason String? // staff only; the partner gets a neutral message
-  ip             String?
-  createdAt      DateTime          @default(now())
+  id              String            @id @default(cuid())
+  code            String            @unique
+  partnerId       String
+  partner         Partner           @relation(fields: [partnerId], references: [id])
+  requirementId   String
+  requirement     Requirement       @relation(fields: [requirementId], references: [id])
+  candidateId     String?
+  candidate       Candidate?        @relation(fields: [candidateId], references: [id])
+  applicationId   String?           @unique
+  application     Application?      @relation(fields: [applicationId], references: [id])
+  name            String
+  nameKey         String
+  dob             DateTime          @db.Date
+  phone           String
+  phoneKey        String
+  email           String
+  emailKey        String
+  city            String?
+  experience      String?
+  councilNo       String?
+  note            String?
+  resumeId        String?
+  outcome         SubmissionOutcome
+  internalReason  String? // staff only
+  // What the partner saw and accepted. A trigger refuses any change to these.
+  agreementId     String
+  agreement       ClientAgreement   @relation(fields: [agreementId], references: [id])
+  shareBp         Int
+  fullCycleBp     Int?
+  replacementDays Int
+  estimate        Int
+  termsVersion    String
+  acceptedAt      DateTime
+  ip              String?
+  createdAt       DateTime          @default(now())
+  consents        ConsentRequest[]
+  signals         FraudSignal[]
 
   @@index([partnerId, createdAt])
+  @@index([phoneKey])
+  @@index([emailKey])
+  @@index([nameKey])
 }
 
 model Application {
-  id             String      @id @default(cuid())
-  code           String      @unique
-  candidateId    String
-  candidate      Candidate   @relation(fields: [candidateId], references: [id])
-  requirementId  String
-  requirement    Requirement @relation(fields: [requirementId], references: [id])
-  partnerId      String
-  partner        Partner     @relation(fields: [partnerId], references: [id])
-  stage          Stage       @default(NEW)
-  frozen         Boolean     @default(false)
-  frozenReason   String?
-  resumeId       String?
-  joiningDate    DateTime?   @db.Date
-  joiningProofId String?
-  offeredCtc     Int? // paise per year
-  leftOn         DateTime?   @db.Date
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  id                     String          @id @default(cuid())
+  code                   String          @unique
+  candidateId            String
+  candidate              Candidate       @relation(fields: [candidateId], references: [id])
+  requirementId          String
+  requirement            Requirement     @relation(fields: [requirementId], references: [id])
+  partnerId              String
+  partner                Partner         @relation(fields: [partnerId], references: [id])
+  stage                  Stage           @default(NEW)
+  frozen                 Boolean         @default(false)
+  frozenReason           String?
+  resumeId               String?
+  joiningDate            DateTime?       @db.Date
+  joiningProofId         String?
+  offeredCtc             Int? // paise per year
+  agreementId            String // the version the partner accepted
+  agreement              ClientAgreement @relation(fields: [agreementId], references: [id])
+  replacementDays        Int
+  // Worked out on the day of joining.
+  tier                   FrTier?
+  feeBp                  Int?
+  referralBp             Int?
+  noReferralReason       String?
+  capPartnerId           String?
+  capBp                  Int?
+  capLateBp              Int? // used for money that arrives more than 90 days late
+  capYear                Int?
+  guaranteeEnd           DateTime?       @db.Date
+  guaranteeConfirmedAt   DateTime?
+  guaranteeConfirmedById String?
+  replacementForId       String?         @unique
+  replacementFor         Application?    @relation("Replacement", fields: [replacementForId], references: [id])
+  replacedBy             Application?    @relation("Replacement")
+  leftOn                 DateTime?       @db.Date
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
 
   submission Submission?
   events     StageEvent[]
-  consents   ConsentRequest[]
   invoice    ClientInvoice?
   entries    CommissionEntry[]
-  signals    FraudSignal[]
 
   @@unique([candidateId, requirementId])
   @@index([partnerId])
@@ -419,20 +568,19 @@ model StageEvent {
 
 model ConsentRequest {
   id            String        @id @default(cuid())
-  applicationId String
-  application   Application   @relation(fields: [applicationId], references: [id])
-  candidateId   String
-  candidate     Candidate     @relation(fields: [candidateId], references: [id])
+  submissionId  String
+  submission    Submission    @relation(fields: [submissionId], references: [id])
   tokenHash     String        @unique
   noticeVersion String
   status        ConsentStatus @default(PENDING)
   expiresAt     DateTime
   respondedAt   DateTime?
   ip            String?
+  deviceId      String?
   createdById   String
   createdAt     DateTime      @default(now())
 
-  @@index([applicationId])
+  @@index([submissionId])
 }
 
 model OwnershipClaim {
@@ -447,6 +595,10 @@ model OwnershipClaim {
   decidedById  String? // the person who checked TeamLink
   decidedAt    DateTime?
   decisionNote String?
+  // Client ownership only.
+  clockStart   DateTime?   @db.Date // signing or first invoice, whichever came first
+  reactivation Boolean     @default(false)
+  noticeOn     DateTime?   @db.Date // written notice: no payment follow-up for two quarters
   createdAt    DateTime    @default(now())
   disputes     Dispute[]
 
@@ -455,20 +607,23 @@ model OwnershipClaim {
 }
 
 model Dispute {
-  id           String          @id @default(cuid())
-  code         String          @unique
-  partnerId    String
-  partner      Partner         @relation(fields: [partnerId], references: [id])
-  claimId      String?
-  claim        OwnershipClaim? @relation(fields: [claimId], references: [id])
-  submissionId String?
-  leadId       String?
-  reason       String
-  status       DisputeStatus   @default(OPEN)
-  resolution   String?
-  resolvedById String?
-  resolvedAt   DateTime?
-  createdAt    DateTime        @default(now())
+  id               String          @id @default(cuid())
+  code             String          @unique
+  partnerId        String
+  partner          Partner         @relation(fields: [partnerId], references: [id])
+  claimId          String?
+  claim            OwnershipClaim? @relation(fields: [claimId], references: [id])
+  submissionId     String?
+  leadId           String?
+  reason           String
+  status           DisputeStatus   @default(OPEN)
+  resolution       String?
+  resolvedById     String?
+  resolvedAt       DateTime?
+  appeal           String?
+  appealedAt       DateTime?
+  firstDecidedById String?
+  createdAt        DateTime        @default(now())
 
   @@index([status])
 }
@@ -484,70 +639,105 @@ model ClientInvoice {
   gst           Int
   total         Int
   invoiceDate   DateTime        @db.Date
-  cancelledAt   DateTime?
+  dueOn         DateTime        @db.Date
   createdById   String
   createdAt     DateTime        @default(now())
   payments      ClientPayment[]
+  credits       CreditNote[]
+  followUps     FollowUp[]
+}
+
+model CreditNote {
+  id           String        @id @default(cuid())
+  number       String        @unique
+  invoiceId    String
+  invoice      ClientInvoice @relation(fields: [invoiceId], references: [id])
+  amount       Int // with GST
+  reason       String
+  createdById  String
+  approvedById String?
+  approvedAt   DateTime?
+  createdAt    DateTime      @default(now())
+
+  @@index([invoiceId])
+}
+
+// A client partner's record of chasing an invoice.
+model FollowUp {
+  id        String        @id @default(cuid())
+  invoiceId String
+  invoice   ClientInvoice @relation(fields: [invoiceId], references: [id])
+  partnerId String
+  partner   Partner       @relation(fields: [partnerId], references: [id])
+  how       String
+  outcome   String
+  doneOn    DateTime      @db.Date
+
+  @@index([invoiceId])
 }
 
 model ClientPayment {
   id           String        @id @default(cuid())
   invoiceId    String
   invoice      ClientInvoice @relation(fields: [invoiceId], references: [id])
-  amount       Int // money received plus TDS the client withheld
+  amount       Int // bank receipt plus TDS
+  tds          Int           @default(0) // withheld by the client
   receivedOn   DateTime      @db.Date
   reference    String        @unique
   recordedById String
+  matchedById  String? // found on the bank statement by a second person
+  matchedAt    DateTime?
   createdAt    DateTime      @default(now())
 
   @@index([invoiceId])
 }
 
-model CommissionRule {
-  id            String            @id @default(cuid())
-  role          PartnerRole
-  version       Int
-  basis         RuleBasis
-  percentBp     Int?
-  fixedAmount   Int?
-  guaranteeDays Int
-  effectiveFrom DateTime          @db.Date
-  status        RuleStatus        @default(DRAFT)
-  createdById   String
-  decidedById   String?
-  decidedAt     DateTime?
-  createdAt     DateTime          @default(now())
-  entries       CommissionEntry[]
-
-  @@unique([role, version])
-}
-
 // Add-only ledger (a trigger refuses UPDATE and DELETE). A correction is a new row.
 model CommissionEntry {
-  id             String         @id @default(cuid())
+  id             String       @id @default(cuid())
   applicationId  String
-  application    Application    @relation(fields: [applicationId], references: [id])
+  application    Application  @relation(fields: [applicationId], references: [id])
   partnerId      String
-  partner        Partner        @relation(fields: [partnerId], references: [id])
-  ruleId         String
-  rule           CommissionRule @relation(fields: [ruleId], references: [id])
+  partner        Partner      @relation(fields: [partnerId], references: [id])
+  kind           ShareKind
+  bucket         Bucket       @default(MAIN)
   type           EntryType
-  amount         Int // negative on a reversal
-  holdUntil      DateTime       @db.Date
-  idempotencyKey String         @unique
-  reversesId     String?        @unique
+  amount         Int
+  rateBp         Int?
+  netFee         Int? // the collected fee this line was worked out on
+  receivedOn     DateTime?    @db.Date
+  holdUntil      DateTime     @db.Date
+  idempotencyKey String       @unique
   note           String?
   createdById    String?
-  createdAt      DateTime       @default(now())
+  createdAt      DateTime     @default(now())
   lines          PayoutLine[]
 
   @@index([partnerId])
   @@index([applicationId])
 }
 
+// One monthly payment file: Finance prepares, the Super Admin approves.
+model PayoutRun {
+  id           String       @id @default(cuid())
+  number       String       @unique
+  runOn        DateTime     @db.Date
+  cutoff       DateTime     @db.Date
+  status       PayoutStatus @default(PREPARED)
+  preparedById String
+  approvedById String?
+  approvedAt   DateTime?
+  fileEnc      String?
+  fileHash     String?
+  createdAt    DateTime     @default(now())
+  payouts      Payout[]
+}
+
 model Payout {
   id            String             @id @default(cuid())
   number        String             @unique
+  runId         String
+  run           PayoutRun          @relation(fields: [runId], references: [id])
   partnerId     String
   partner       Partner            @relation(fields: [partnerId], references: [id])
   bankAccountId String
@@ -557,9 +747,6 @@ model Payout {
   tds           Int
   net           Int
   status        PayoutStatus       @default(PREPARED)
-  preparedById  String
-  approvedById  String?
-  approvedAt    DateTime?
   paidById      String?
   paidOn        DateTime?          @db.Date
   reference     String?            @unique
@@ -586,18 +773,18 @@ model PayoutLine {
 }
 
 model FraudSignal {
-  id            String       @id @default(cuid())
-  code          String
-  severity      Severity
-  partnerId     String?
-  partner       Partner?     @relation(fields: [partnerId], references: [id])
-  applicationId String?
-  application   Application? @relation(fields: [applicationId], references: [id])
-  evidence      String
-  dedupeKey     String       @unique
-  caseId        String?
-  case          FraudCase?   @relation(fields: [caseId], references: [id])
-  createdAt     DateTime     @default(now())
+  id           String      @id @default(cuid())
+  code         String
+  points       Int
+  partnerId    String?
+  partner      Partner?    @relation(fields: [partnerId], references: [id])
+  submissionId String?
+  submission   Submission? @relation(fields: [submissionId], references: [id])
+  evidence     String
+  dedupeKey    String      @unique
+  caseId       String?
+  case         FraudCase?  @relation(fields: [caseId], references: [id])
+  createdAt    DateTime    @default(now())
 
   @@index([partnerId])
 }

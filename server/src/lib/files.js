@@ -21,6 +21,8 @@ function sniff(buf) {
 
 const DOCS = ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
 export const RESUME = { types: DOCS, message: 'Attach the resume as a PDF or Word (.docx) file.' };
+export const PHOTO = { types: ['image/jpeg', 'image/png'], message: 'Attach a clear photo of your face as a JPG or PNG file.' };
+export const SIGNED = { types: ['application/pdf'], message: 'Attach the signed agreement as a PDF.' };
 export const PROOF = { types: ['application/pdf', 'image/jpeg', 'image/png'], message: 'Attach the proof as a PDF, JPG or PNG file.' };
 
 // Writes the bytes and returns the row to insert. Call before change().
