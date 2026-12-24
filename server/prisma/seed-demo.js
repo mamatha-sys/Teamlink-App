@@ -18,8 +18,12 @@ const { companyKey, emailKey, phoneKey } = await import('../src/lib/normalize.js
 const { newSecret } = await import('../src/lib/totp.js');
 const { hashPassword } = await import('../src/routes/auth.js');
 const { acceptLead, createLead, decideAgreement, progressLead, proposeAgreement, recordFollowUp } = await import('../src/services/clients.js');
+const { recordKyc } = await import('../src/services/client-groups.js');
 const { bankProblem } = await import('../src/services/fraud.js');
-const { approveRun, matchPayment, payPayout, prepareRun, raiseInvoice, recordLeaving, recordPayment } = await import('../src/services/money.js');
+const { approvedFile, approveRun, matchPayment, payPayout, prepareRun, raiseInvoice, recordLeaving, recordPayment } = await import('../src/services/money.js');
+const { confirmSent } = await import('../src/services/controls.js');
+const { recordCheck } = await import('../src/services/checks.js');
+const { scoreWork, sendForm } = await import('../src/services/screening.js');
 const { answerConsent, confirmGuarantee, moveStage, newConsentLink, recordCall, recordJoining, submitCandidate } = await import('../src/services/referrals.js');
 
 if (config.production) throw new Error('Demo data is never loaded in production.');
@@ -29,7 +33,7 @@ const PASSWORD = 'demo-password-1';
 const passwordHash = await hashPassword(PASSWORD);
 const start = today();
 const ago = (n) => addDays(start, -n);
-const file = (kind, bytes = '%PDF-1.4\n% demo file\n') => storeFile({ buffer: Buffer.from(bytes, 'latin1'), originalname: 'demo', size: bytes.length }, kind);
+const file = (kind, bytes = '%PDF-1.4\n% demo file\n%%EOF\n') => storeFile({ buffer: Buffer.from(bytes, 'latin1'), originalname: 'demo', size: bytes.length }, kind);
 
 const staff = {};
 for (const [key, name, role] of [['founder', 'Asha Rao', 'SUPER_ADMIN'], ['recruiter', 'Kiran Joshi', 'RECRUITER'], ['finance1', 'Meera Shah', 'FINANCE'], ['finance2', 'Dev Nair', 'FINANCE'], ['fraud', 'Tara Bose', 'FRAUD_REVIEWER']]) {
@@ -45,7 +49,7 @@ async function addPartner(login, name, role, city, status = 'ACTIVE') {
   const email = `${login}@demo.test`;
   const pan = `ABCP${'ABCDEFGH'[n]}${1000 + n}K`;
   const account = String(20_000_000_000 + n * 7_777);
-  const photo = await db.storedFile.create({ data: await file(PHOTO, '\x89PNG\r\n\x1a\n') });
+  const photo = await db.storedFile.create({ data: await file(PHOTO, '\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01') });
   const p = await change(async (tx) => tx.partner.create({
     data: {
       code: await nextCode(tx, 'partner', 'PTR', 4), role, name, dob: new Date('1988-04-12'), phone, phoneKey: phoneKey(phone), email, emailKey: emailKey(email), city, status, panEnc: encrypt(pan), panHash: lookupHash('pan', pan), panLast4: pan.slice(-4), tdsBp: policy.defaultTdsBp, photoId: photo.id,
@@ -65,10 +69,7 @@ await addPartner('new', 'Imran Khan', 'FR', 'Chennai', 'PENDING');
 // ---- clients and agreements ----
 const lead = (companyName, contactName, city, pan, relationship) => {
   n += 1;
-  return change(async (tx) => {
-    const made = await createLead(tx, cap.ctx, cap, { companyName, contactName, city, pan, relationship, domain: `${companyName.split(' ')[0].toLowerCase()}.example`, phone: `97000${10_000 + n * 211}` });
-    return tx.clientLead.update({ where: { id: made.id }, data: { createdAt: new Date() } }); // the database fills this with the real time
-  });
+  return change((tx) => createLead(tx, cap.ctx, cap, { companyName, contactName, city, pan, relationship, domain: `${companyName.split(' ')[0].toLowerCase()}.example`, phone: `97000${10_000 + n * 211}` }));
 };
 async function agree(client, terms) {
   const signed = await file(SIGNED);
@@ -80,7 +81,8 @@ const direct = (name, city, pan) => change(async (tx) => tx.client.create({ data
 clock(ago(250));
 const l1 = await lead('Sunrise Foods Pvt Ltd', 'Meena Iyer', 'Hyderabad', 'AABCS1234F', 'Worked together for six years');
 const sunrise = await change((tx) => acceptLead(tx, as('founder'), l1.id, { note: 'Not found in TeamLink' }));
-await approve(await agree(sunrise, { feeBp: 833, replacementDays: 90, capPlan: 'STEP', capDisclosure: true }));
+await change((tx) => recordKyc(tx, as('recruiter'), sunrise.id, { gstin: '36AABCS1234F1Z5', cin: 'U15400TG2015PTC100001', directors: ['01234567', '07654321'], registeredOn: new Date('2015-06-10'), note: 'Visited the Hyderabad office' }));
+await approve(await agree(sunrise, { feeBp: 833, replacementDays: 90, capPlan: 'STEP', capDisclosure: true, capSignatory: 'Suresh Iyer, Managing Director' }));
 const orbit = await direct('Orbit Technologies Pvt Ltd', 'Bengaluru', 'AABCO5678T');
 await approve(await agree(orbit, { feeBp: 1000, replacementDays: 60 }));
 
@@ -113,7 +115,10 @@ async function refer(partner, toJob, name, until) {
   const claim = await db.ownershipClaim.findFirst({ where: { subjectId: a.candidateId, status: 'PENDING' } });
   await change((tx) => recordCall(tx, as('recruiter'), claim.id, { result: 'CONFIRMED', note: 'Knows the partner, nobody asked for money' }));
   for (const to of ['SCREENING', 'INTERVIEW', 'SELECTED']) {
-    await change((tx) => moveStage(tx, as('recruiter'), a.id, to, { checked: true, note: { SCREENING: 'Good fit', INTERVIEW: 'Aadhaar seen on video call', SELECTED: 'UAN history and degree checked' }[to] }));
+    for (const [kind, how, note] of { INTERVIEW: [['PHOTO_ID', 'VIDEO_CALL', 'Aadhaar seen on video call'], ['COUNCIL', null, 'Not a nurse or doctor']], SELECTED: [['EXPERIENCE', 'UAN', 'Service history matches the resume'], ['DEGREE', 'DIGILOCKER', 'Degree matches the resume']] }[to] ?? []) {
+      await change((tx) => recordCheck(tx, as('recruiter'), a.id, { kind, how, note, result: how ? 'PASSED' : 'NOT_NEEDED' }));
+    }
+    await change((tx) => moveStage(tx, as('recruiter'), a.id, to, { note: { SCREENING: 'Good fit' }[to] }));
     if (to === until) return a;
   }
   return a;
@@ -121,8 +126,19 @@ async function refer(partner, toJob, name, until) {
 async function joined(partner, toJob, name, days, ctcLakh, tier = 'SOURCING') {
   clock(ago(days));
   const a = await refer(partner, toJob, name, 'SELECTED');
+  const full = tier === 'FULL_CYCLE';
+  if (full) {
+    await change((tx) => sendForm(tx, partner.ctx, partner, a.id, {
+      spokeOn: today(), work: 'Five years building payment services in Node and PostgreSQL for a lending company.', skills: 'I asked about database locking and code reviews, and we went through one of his own projects.',
+      reason: 'His present team is moving to Pune and he wants to stay in Bengaluru.', concerns: 'His company may offer more money, so I call him every week.', expectedCtc: ctcLakh * 10_000_000, noticeDays: 60,
+    }));
+  }
+  if (partner.role === 'FR') {
+    const points = full ? 2 : 0;
+    await change((tx) => scoreWork(tx, as('recruiter'), a.id, { scores: { SCREENING: points, DOCUMENTS: points, INTERVIEW: points, OFFER: points, JOINING: points }, reason: full ? 'Handled everything, and the candidate confirmed it' : 'Sent the resume, and TeamLink did the rest' }));
+  }
   const proof = await file(PROOF);
-  await change((tx) => recordJoining(tx, as('recruiter'), a.id, { joiningDate: today(), offeredCtc: ctcLakh * 10_000_000, tier }, proof));
+  await change((tx) => recordJoining(tx, as('recruiter'), a.id, { joiningDate: today(), offeredCtc: ctcLakh * 10_000_000 }, proof));
   return a;
 }
 async function bill(a, { part = 1, match = true, after = 20 } = {}) {
@@ -151,6 +167,7 @@ clock(month(2));
 const { run } = await change((tx) => prepareRun(tx, as('finance1')));
 await change((tx) => approveRun(tx, as('founder'), run.id));
 clock(addDays(month(2), 5));
+await change(async (tx) => confirmSent(tx, as('finance1'), run.id, Buffer.from((await approvedFile(tx, run.id)).file)));
 for (const p of await db.payout.findMany({ where: { runId: run.id } })) await change((tx) => payPayout(tx, as('finance1'), p.id, { paidOn: today(), reference: `DEMO-NEFT-${p.number}` }));
 
 await bill(await joined(cr, sales, 'Divya Menon', 92, 8.5)); // the client must now confirm
@@ -173,7 +190,7 @@ clock(ago(3));
 const l2 = await lead('Harbour Hospitals Limited', 'Dr. Sana Mirza', 'Visakhapatnam', 'AABCH4321H', 'Family doctor for years');
 const harbour = await change((tx) => acceptLead(tx, as('founder'), l2.id, { note: 'Last contact more than two years ago' }));
 await change((tx) => progressLead(tx, as('recruiter'), l2.id, { meetingOn: today() }));
-await agree(harbour, { feeBp: 833, replacementDays: 90, capPlan: 'FLAT', capFlatBp: 2000, capDisclosure: true });
+await agree(harbour, { feeBp: 833, replacementDays: 90, capPlan: 'FLAT', capFlatBp: 2000, capDisclosure: true, capSignatory: 'Dr. Omar Mirza, Director' });
 await lead('Greenleaf Logistics LLP', 'Vikas Gupta', 'Nagpur', 'AAGFG8765L', 'Former colleague');
 await refer(fr, dev, 'Manoj Pillai', 'SELECTED');
 await refer(fr, sales, 'Deepa Krishnan', 'INTERVIEW');

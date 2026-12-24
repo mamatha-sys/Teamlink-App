@@ -10,11 +10,20 @@ const cookieOptions = { httpOnly: true, sameSite: 'strict', secure: config.produ
 
 export async function startSession(tx, res, req, user, mfaPassed) {
   const token = randomToken();
+  const old = req.cookies?.[cookieName(areaOf(user))];
+  if (old) await tx.session.updateMany({ where: { id: sha256(old), revokedAt: null }, data: { revokedAt: new Date() } });
   const expiresAt = new Date(Date.now() + policy.sessionHours * 3_600_000);
   await tx.session.create({
     data: { id: sha256(token), userId: user.id, mfaPassed, expiresAt, ip: req.ip, deviceId: req.deviceId, userAgent: String(req.get('user-agent') || '').slice(0, 200) },
   });
   res.cookie(cookieName(areaOf(user)), token, { ...cookieOptions, expires: expiresAt });
+}
+
+// A new cookie after the code or a new password, so an older copy of the cookie is worth nothing.
+export async function renewSession(tx, res, req, data = {}) {
+  const token = randomToken();
+  await tx.session.update({ where: { id: req.session.id }, data: { ...data, id: sha256(token) } });
+  res.cookie(cookieName(areaOf(req.user)), token, { ...cookieOptions, expires: req.session.expiresAt });
 }
 
 export async function readSession(req, area) {

@@ -1,0 +1,14 @@
+{
+  "name": "teamlink-referral-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "playwright test --trace off"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

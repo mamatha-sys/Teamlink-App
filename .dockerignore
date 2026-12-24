@@ -1,0 +1,11 @@
+*
+!server
+!web
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/storage
+**/coverage
+**/*.log
+server/test

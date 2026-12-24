@@ -4,7 +4,11 @@ import { emailKey, GSTIN, IFSC, PAN, phoneKey } from './normalize.js';
 import { parseDay } from './dates.js';
 import { MAX_PAISE } from './money.js';
 
+// The database cannot store these, so they are refused here instead of failing there.
+const unreadable = (v) => typeof v === 'string' && (v.includes('\0') || !v.isWellFormed());
+
 export function parse(schema, input) {
+  if (Object.values(input ?? {}).flat().some(unreadable)) throw new AppError(400, 'The text has a character that cannot be saved. Type it again.');
   const r = schema.safeParse(input ?? {});
   if (r.success) return r.data;
   const issue = r.error.issues[0];
@@ -33,7 +37,7 @@ export const day = (label) => z.preprocess(clean, z.string({ error: `Pick ${labe
 export const money = (label) => z.preprocess(
   (v) => (typeof v === 'string' ? Number(v.replace(/[,\s₹]/g, '') || NaN) : v),
   z.number({ error: `Enter ${label} in rupees.` }).positive(`Enter ${label} in rupees.`)
-    .transform((v) => Math.round(v * 100)).refine((v) => v <= MAX_PAISE, `${label} is above the ₹2 crore limit.`),
+    .transform((v) => Math.round(v * 100)).refine((v) => v > 0, `Enter ${label} in rupees.`).refine((v) => v <= MAX_PAISE, `${label} is above the ₹2 crore limit.`),
 );
 export const optMoney = (label) => z.preprocess(blank, money(label).optional());
 export const percent = (label, min = 0.01, max = 100) => z.preprocess((v) => (typeof v === 'string' ? Number(v.replace('%', '').trim() || NaN) : v), z.number({ error: `Enter ${label}.` }).min(min, `Enter ${label}.`).max(max, `${label} cannot be above ${max}%.`)).transform((v) => Math.round(v * 100));

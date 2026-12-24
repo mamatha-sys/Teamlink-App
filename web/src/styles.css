@@ -14,7 +14,7 @@ button.link.strong { text-decoration: none; } button.link.strong:hover { text-de
 
 .shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
 aside { background: var(--paper); border-right: 1px solid var(--line); padding: 20px 14px; display: flex; flex-direction: column; gap: 20px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
-aside nav { display: grid; gap: 2px; } aside nav a { color: var(--ink); text-decoration: none; padding: 7px 12px; border-radius: 7px; } aside nav a:hover { background: var(--ground); } aside nav a.active { background: var(--brand); color: #fff; font-weight: 600; }
+aside nav { display: grid; gap: 2px; min-height: 0; overflow-y: auto; } aside nav a { color: var(--ink); text-decoration: none; padding: 7px 12px; border-radius: 7px; } aside nav a:hover { background: var(--ground); } aside nav a.active { background: var(--brand); color: #fff; font-weight: 600; }
 .who { margin-top: auto; padding: 0 12px; display: grid; font-size: 13px; color: var(--muted); } .who strong { color: var(--ink); font-size: 14px; } .who .link { margin-top: 6px; }
 .aside-top { padding: 0 12px; display: flex; justify-content: space-between; align-items: center; } .menu-btn { display: none; }
 .logo { display: block; width: 172px; height: auto; }
@@ -42,6 +42,7 @@ dl { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 6px 18px
 .offer { background: var(--sky-bg); border-radius: 9px; padding: 10px 13px; margin: 4px 0; } .offer strong { font-size: 19px; letter-spacing: -.01em; } .offer span { display: block; font-size: 13.5px; color: #33415f; }
 .langs { display: flex; gap: 6px; margin: 0 0 14px; } .langs button { font: inherit; font-size: 13.5px; border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 3px 12px; cursor: pointer; } .langs [aria-pressed=true] { background: var(--brand); color: #fff; border-color: var(--brand); }
 .prose { display: grid; gap: 12px; } .prose h2 { margin-top: 8px; } .pay-line { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 2px 0; } .hash { font-size: 12px; overflow-wrap: anywhere; } .table-note { margin-top: 10px; }
+.terms-box { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; margin-top: 8px; font-size: 14px; } .terms-box h2 { font-size: 15px; } .pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13.5px; background: var(--ground); border-radius: 9px; padding: 12px 14px; margin: 10px 0; max-height: 50vh; overflow-y: auto; }
 .clip { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 14px 0; } .field { grid-column: 1 / -1; display: grid; gap: 5px; align-content: start; } .field.half { grid-column: auto; } .field label { font-weight: 600; font-size: 14px; } .optional { font-weight: 400; color: var(--muted); }
@@ -60,10 +61,16 @@ dialog { border: 0; border-radius: 14px; padding: 22px 24px; width: min(520px, c
 .roles { border: 0; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; } .roles legend { font-weight: 600; font-size: 14px; margin-bottom: 6px; padding: 0; } .roles label { border: 1px solid #aab6cb; border-radius: 9px; padding: 9px 12px; display: grid; grid-template-columns: 17px 1fr; column-gap: 10px; cursor: pointer; } .roles input { margin: 3px 0 0; } .roles label.on { border-color: var(--brand); background: var(--sky-bg); } .roles span { grid-column: 2; color: var(--muted); font-size: 13.5px; }
 .job-line { display: grid; background: var(--ground); border-radius: 9px; padding: 11px 14px; margin: 12px 0; } .job-line span { color: var(--muted); } .points { display: grid; gap: 7px; } .points li { padding-left: 16px; position: relative; } .points li::before { content: ''; position: absolute; left: 0; top: 9px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand); } .ok-line { background: var(--good-bg); color: #124a29; border-radius: 9px; padding: 11px 14px; } .qr { display: block; margin: 12px auto; width: 220px; }
 
+.block-title { margin: 16px 0 8px; } .check-how { margin-bottom: 10px; max-width: 760px; } select.month { width: auto; }
+
 @media (max-width: 860px) {
   .shell { display: block; } aside { height: auto; padding: 12px 6px; gap: 12px; position: static; border: 0; border-bottom: 1px solid var(--line); } .logo { width: 150px; } aside nav, .who { display: none; } aside.open nav, aside.open .who { display: grid; } .menu-btn { display: block; font: inherit; font-weight: 600; background: var(--ground); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 7px 14px; }
   .content { padding: 20px 16px 48px; } .split { grid-template-columns: 1fr; } .steps { grid-auto-flow: row; } .steps div { border-left: 0; border-top: 1px solid var(--line); display: flex; align-items: baseline; gap: 12px; padding: 9px 18px; } .steps div:first-child { border-top: 0; } .steps strong { font-size: 19px; min-width: 24px; } .jobs, .profile { grid-template-columns: 1fr; }
   thead { display: none; } table, tbody, tr, td { display: block; } tr { padding: 12px 16px; border-bottom: 1px solid var(--line); } tr:last-child { border-bottom: 0; } td { border: 0; padding: 3px 0; text-align: left !important; white-space: normal !important; } td:empty { display: none; } td[data-label]:not([data-label='']):not(:first-child) { display: grid; grid-template-columns: 104px 1fr; gap: 0 10px; } td[data-label]:not([data-label='']):not(:first-child)::before { content: attr(data-label); color: var(--muted); font-size: 13.5px; grid-row: 1 / span 9; } td[data-label]:not(:first-child) > * { grid-column: 2; justify-self: start; }
 }
 @media (max-width: 480px) { .field.half { grid-column: 1 / -1; } }
+/* Telugu and Hindi: longer words, taller letters */
+:root:is(:lang(te), :lang(hi)) { line-height: 1.6; } :is(:lang(te), :lang(hi)) h1 { line-height: 1.4; letter-spacing: 0; }
+@media (max-width: 860px) { :is(:lang(te), :lang(hi)) :is(.btn, .badge) { white-space: normal; } }
+aside .langs { margin: 0; padding: 0 12px; flex-wrap: wrap; } aside .langs button { font-size: 13px; padding: 2px 8px; } .centre .langs { justify-content: center; margin: 0; }
 @media (prefers-reduced-motion: no-preference) { .btn, .bar-row i { transition: background .12s, border-color .12s; } }

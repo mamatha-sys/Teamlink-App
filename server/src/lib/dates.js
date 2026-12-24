@@ -19,4 +19,17 @@ export function yearNumber(start, date) {
   return Math.max(1, years - (before ? 1 : 0) + 1);
 }
 export const dayOfMonth = (date, d, addMonths = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + addMonths, d));
+export const addMonths = (date, n) => dayOfMonth(date, date.getUTCDate(), n);
 export const quarterStart = (date, back = 0) => new Date(Date.UTC(date.getUTCFullYear(), Math.floor(date.getUTCMonth() / 3) * 3 - back * 3, 1));
+
+// Monday to Saturday. Public holidays are not known here, so the date shown is never later than the promise.
+export function addWorkingDays(date, n) {
+  let d = date;
+  for (let left = n; left > 0;) {
+    d = addDays(d, 1);
+    if (d.getUTCDay() !== 0) left -= 1;
+  }
+  return d;
+}
+// The Indian calendar day of a moment.
+export const dayOf = (moment) => new Date(Math.floor((moment.getTime() + 330 * 60_000) / DAY) * DAY);

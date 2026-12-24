@@ -1,0 +1,44 @@
+# HTTPS for the portal. Caddy gets and renews the certificates by itself.
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_ADDRESSES} {
+	encode gzip
+
+	# Optional: staff pages only from the office addresses.
+	@outside {
+		host {$STAFF_HOST}
+		not remote_ip {$STAFF_ALLOWED_IPS}
+	}
+	respond @outside "This page does not exist." 404
+
+	request_body {
+		max_size 10MB
+	}
+	reverse_proxy app:4100
+
+	handle_errors 502 503 504 {
+		header Retry-After 120
+		respond "TeamLink is being updated. Please try again in a few minutes." 503
+	}
+
+	# Who opened what, kept for one year. Consent and referral links are secret, so
+	# their last part is not written down.
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 50MiB
+			roll_keep 200
+			roll_keep_for 8760h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "/(consent|r|refer)/[^/?]+" "/$1/hidden"
+				request>headers>Referer delete
+				request>headers>Cookie delete
+				resp_headers delete
+			}
+		}
+	}
+}
