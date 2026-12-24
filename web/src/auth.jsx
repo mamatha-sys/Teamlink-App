@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { api, post } from './api.js';
 import { Form, Logo, ROLE, useToast } from './ui.jsx';
+import { CompanyFoot } from './public.jsx';
 
 const EMAIL = { name: 'email', label: 'Email', type: 'email', autoComplete: 'username' };
 const CODE = { name: 'code', label: '6-digit code', inputMode: 'numeric', autoComplete: 'one-time-code' };
 
-export const Centre = ({ title, children, foot }) => (
-  <div className="centre"><main><Logo /><div className="card"><h1>{title}</h1>{children}</div>{foot && <p className="foot">{foot}</p>}</main></div>
+export const Centre = ({ title, children, foot, wide }) => (
+  <div className="centre"><main className={wide ? 'wide-main' : ''}><Logo /><div className="card"><h1>{title}</h1>{children}</div>{foot && <p className="foot">{foot}</p>}<CompanyFoot /></main></div>
 );
 
 function Login({ area, onDone }) {

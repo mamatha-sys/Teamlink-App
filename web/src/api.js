@@ -34,8 +34,9 @@ export function useLoad(path) {
   return { ...state, reload };
 }
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
-export const rupees = (paise) => inr.format((paise ?? 0) / 100);
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2 });
+const whole = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+export const rupees = (paise) => ((paise ?? 0) % 100 ? inr : whole).format((paise ?? 0) / 100);
 // Business dates are stored as calendar days (UTC midnight); times are shown in India time.
 export const day = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
 export const when = (v) => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '');

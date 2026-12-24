@@ -22,13 +22,14 @@ const WORDS = {
   NEW: ['Received', 'plain'], SCREENING: ['Screening', 'info'], INTERVIEW: ['Interview', 'info'], SELECTED: ['Selected', 'info'], JOINED: ['Joined', 'good'], LEFT: ['Left', 'bad'],
   REJECTED: ['Rejected', 'bad'], PENDING: ['Waiting', 'warn'], ACTIVE: ['Active', 'good'], SUSPENDED: ['Suspended', 'bad'], DISABLED: ['Switched off', 'bad'],
   SUBMITTED: ['To review', 'warn'], ACCEPTED: ['Accepted', 'good'], OPEN: ['Open', 'warn'], CLOSED: ['Closed', 'plain'], UPHELD: ['Upheld', 'good'],
-  CONFIRMED: ['Fraud confirmed', 'bad'], CLEARED: ['Cleared', 'good'], DRAFT: ['Needs approval', 'warn'], APPROVED: ['Approved', 'good'],
+  CONFIRMED: ['Fraud confirmed', 'bad'], CLEARED: ['Cleared', 'good'], DRAFT: ['Needs approval', 'warn'], APPEALED: ['Appealed', 'warn'], SIGNED: ['Signed', 'good'], EXPIRED: ['Time over', 'plain'], REVIEW: ['Check this', 'warn'], DUPLICATE: ['Not credited', 'plain'], BLOCKED: ['Blocked', 'bad'], REFUSED: ['Candidate said no', 'bad'], CHECKED: ['Name matches', 'info'], APPROVED: ['Approved', 'good'],
   PREPARED: ['To approve', 'warn'], PAID: ['Paid', 'good'], CANCELLED: ['Cancelled', 'plain'], WAITING: ['Waiting', 'warn'], READY: ['Ready', 'good'], IN_PAYOUT: ['Being paid', 'info'],
-  DEDUCT: ['To be deducted', 'bad'], RECOVERED: ['Deducted', 'plain'], VERIFIED: ['Verified', 'good'],
-  GIVEN: ['Agreed', 'good'], DENIED: ['Refused', 'bad'], WITHDRAWN: ['Withdrawn', 'bad'], SENT: ['Link made', 'warn'], NOT_SENT: ['Not asked', 'plain'],
-  HIGH: ['High', 'bad'], MEDIUM: ['Medium', 'warn'], LOW: ['Low', 'plain'],
+  DEDUCT: ['To be deducted', 'bad'], VERIFIED: ['Verified', 'good'],
+  GREEN: ['Low risk', 'good'], AMBER: ['Look closely', 'warn'], RED: ['High risk', 'bad'],
 };
-export const ROLE = { CAP: 'Client partner', FR: 'Freelance recruiter', CR: 'Candidate referrer', SUPER_ADMIN: 'Super Admin', RECRUITER: 'Recruiter', FINANCE: 'Finance', FRAUD_REVIEWER: 'Fraud reviewer' };
+export const ROLE = { CAP: 'Client partner', FR: 'Freelance recruiter', CR: 'Candidate referrer', CORP: 'Recruitment company', SUPER_ADMIN: 'Super Admin', RECRUITER: 'Recruiter', FINANCE: 'Finance', FRAUD_REVIEWER: 'Fraud reviewer' };
+export const TRUST = { NEW: 'New', VERIFIED: 'Verified', TRUSTED: 'Trusted' };
+export const percent = (bp) => `${Math.round(bp) / 100}%`;
 export function Badge({ value, text }) {
   const [word, tone] = WORDS[value] ?? [value, 'plain'];
   return <span className={`badge ${tone}`}>{text ?? word}</span>;
@@ -85,7 +86,7 @@ function Field({ f, value, onChange, error }) {
     <div className={`field ${f.half ? 'half' : ''}`}>
       <label htmlFor={id}>{f.label}{f.optional && <span className="optional"> (optional)</span>}</label>
       {f.type === 'select' ? (
-        <select {...common} value={value ?? ''} onChange={set}><option value="" disabled>Choose</option>{f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        <select {...common} value={value ?? ''} onChange={set}><option value="" disabled={!f.optional}>{f.optional ? 'None' : 'Choose'}</option>{f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       ) : f.type === 'textarea' ? <textarea {...common} rows={3} value={value ?? ''} onChange={set} />
         : f.type === 'file' ? <input {...common} type="file" accept={f.accept} onChange={(e) => onChange(e.target.files[0])} />
           : <input {...common} type={f.type ?? 'text'} inputMode={f.inputMode} autoComplete={f.autoComplete ?? 'off'} value={value ?? ''} onChange={set} />}
@@ -178,4 +179,7 @@ export function Copy({ text, label = 'Copy link' }) {
 
 export const Stat = ({ label, value, note, tone }) => <div className={`stat ${tone ?? ''}`}><span>{label}</span><strong>{value}</strong>{note && <small>{note}</small>}</div>;
 
-export const Logo = () => <span className="logo"><svg viewBox="0 0 26 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" /><circle cx="17" cy="8" r="5.5" /></svg>TeamLink<em>Referrals</em></span>;
+export const Logo = () => <img className="logo" src="/logo.png" alt="TeamLink Consultants" width="640" height="148" />;
+
+// Beside every amount a partner sees (V2, section 12.2).
+export const EarningsNote = () => <p className="hint">These amounts are examples based on stated salaries, not a promise of income. You earn only when the person joins, stays through the replacement period, and the client has paid TeamLink. Many partners earn nothing. There is no joining fee, and nothing is paid for bringing in other partners. Tax is deducted as the law requires.</p>;

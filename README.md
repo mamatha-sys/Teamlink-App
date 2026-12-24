@@ -10,6 +10,8 @@ Partners refer clients and candidates to TeamLink, follow them to joining, and a
 
 Staff roles: Super Admin (founder), Recruiter, Finance, Fraud reviewer.
 
+A recruitment company can also register, as a corporate partner.
+
 `server/` is Node, Express, Prisma and PostgreSQL. `web/` is React. In production the server also serves the built web app.
 
 ## Run it on your computer
@@ -36,21 +38,39 @@ Every demo login uses `demo-password-1`; `npm run demo:code -- founder@demo.test
 
 `cd server && npm test`. They wipe their database, so they only run on one whose name ends in `_test` (default `teamlink_referral_test`, or set `TEST_DATABASE_URL`).
 
+`test/fraud-cases.test.js` holds the 29 fraud cases F-01 to F-29 from the requirements, one test each. `test/portal.test.js` covers the normal flows, permissions and money sums.
+
 ## Rules the system enforces
 
-- **One owner.** The first partner to send a person or company owns them for 12 months, once staff confirm they are new to TeamLink. Phones, emails and company names are compared however they were typed.
-- **Consent.** Staff send each candidate a private link. Nothing moves forward until the candidate agrees, and a refusal freezes the application and opens a fraud case.
-- **Commission** is created with the client invoice. It becomes payable when the client has paid in full, the guarantee has ended, and there is no dispute or open fraud case. If the person leaves early it is taken back.
-- **Payouts** need three different people to prepare, approve and pay. The portal records payments; it does not move money.
-- **Bank accounts** are verified by staff, and a changed account waits 72 hours.
+They come from "TeamLink Referral Portal V2", sections 9, 10, 11 and 15. The numbers are in `server/src/config.js`; `R-..` in comments is the rule number.
+
+- **Client agreement first.** One person enters the fee, replacement period and shares from the signed PDF, and a different Super Admin approves them. All commissions on one joining together are capped at 50% of the fee.
+- **Fixed terms.** A partner sees the estimated rupees and the replacement period before referring, and accepts them. They are locked to that referral.
+- **The candidate decides.** Staff send a private 72-hour link, in English, Telugu or Hindi. The first partner whose candidate agrees owns the referral, and then TeamLink calls the candidate to check.
+- **Commission** is a share of the fee the client actually paid. It is released only when the payment is matched to the bank statement, the replacement period is over, the client confirms the person is still there, and no dispute or fraud case is open.
+- **Payments** go out once a month: ready by the 5th, paid on the 10th. One person prepares, another approves. The portal makes the bank file and records payments; it does not move money.
+- **Bank accounts** must be in the partner's own name, and a changed account waits 15 days.
+- **Fraud** signals add risk points. 20 is amber, where Finance can keep back 20% of a payment. 50 is red, opens a case and holds everything. Partners are asked to explain before a case is confirmed, and can appeal once.
 - **Audit log.** Every change is recorded in the same transaction, and "Check for tampering" finds edited records. It cannot detect the newest records being cut off, so keep database backups elsewhere.
 
 The database repeats the most important of these as constraints (`prisma/migrations/*_integrity`).
 
-## Still to be confirmed
+## Not built yet
 
-`server/src/config.js` holds proposed values: ownership period, bank wait, GST, default TDS, daily limits. Commission rates in the demo data are samples. Confirm TDS and GST treatment with an accountant before real payouts. The portal does not talk to TeamLink's main system yet; staff look people up there by hand.
+| Needs | Today |
+| --- | --- |
+| SMS provider: codes to partners and candidates | Staff send the consent link from their own phone |
+| PAN and bank name lookup service | Finance types in the name the bank or tax site shows |
+| eSign | The signed PDF is uploaded |
+| Virus scanning of uploads | File type and size checks only |
+| R-13: commission after TeamLink ends an agreement, and nominee payments | By hand |
+| R-21: 25% when TeamLink places the same person with another client | By hand |
+| Random choice of recruiter for the check call | Any recruiter |
+| Separate web address for staff | Same address, under `/staff` |
+| Link to TeamLink's main system | Import known contacts under "TeamLink contacts" |
+
+A lawyer should read the partner rules and consent text, and an accountant should confirm TDS and GST, before real use.
 
 ## Before going live
 
-HTTPS (`APP_URL` must be https), `NODE_ENV=production`, `TRUST_PROXY=1` behind a proxy, `DATA_KEY` kept somewhere safe apart from the database, daily backups of the database and `STORAGE_DIR`, and virus scanning for uploaded files.
+At least two Super Admins (approvals need a second person), the `COMPANY_*` details for the public pages, HTTPS (`APP_URL` must be https), `NODE_ENV=production`, `TRUST_PROXY=1` behind a proxy, `DATA_KEY` kept somewhere safe apart from the database, daily backups of the database and `STORAGE_DIR`, virus scanning for uploaded files, and an outside penetration test.
