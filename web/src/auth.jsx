@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useNavigate } from 'react-router-dom';
 import { api, post } from './api.js';
 import { LangSwitch, t } from './lang/index.jsx';
 import { Form, Logo, ROLE, useToast } from './ui.jsx';
 import { CompanyFoot } from './public.jsx';
+import { BottomBar, SideMenu } from './menu.jsx';
 
 const EMAIL = { name: 'email', label: 'Email', type: 'email', autoComplete: 'username' };
 const CODE = { name: 'code', label: '6-digit code', inputMode: 'numeric', autoComplete: 'one-time-code' };
@@ -65,16 +66,16 @@ export function Area({ area, menu }) {
   if (me.step === 'password') return <Centre title="Choose a new password"><PasswordForm area={area} onDone={load} /></Centre>;
   if (me.step === 'enrol') return <Centre title="Set up two-step sign-in"><TwoStepSetup area={area} onDone={load} /></Centre>;
 
+  const items = menu.filter((m) => !m.roles || m.roles.includes(me.role));
   return (
     <div className="shell">
       <aside className={open ? 'open' : ''}>
-        <div className="aside-top"><Logo /><button className="menu-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{t('Menu')}</button></div><LangSwitch />
-        <nav onClick={() => setOpen(false)}>
-          {menu.filter((m) => !m.roles || m.roles.includes(me.role)).map((m) => <NavLink key={m.to} to={m.to} end={m.end}>{t(m.label)}</NavLink>)}
-        </nav>
+        <Logo /><LangSwitch />
+        <SideMenu items={items} role={me.role} close={() => setOpen(false)} />
         <div className="who"><strong>{me.name}</strong><span>{t(ROLE[me.role])}</span><SignOut area={area} onDone={() => { setMe(null); navigate(`/${area}`); }} /></div>
       </aside>
       <main className="content"><Outlet context={{ me, reloadMe: load }} /></main>
+      <BottomBar items={items} role={me.role} open={open} setOpen={setOpen} />
     </div>
   );
 }

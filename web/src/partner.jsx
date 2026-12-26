@@ -10,8 +10,15 @@ import { Badge, Copy, Dialog, EarningsNote, Loaded, Page, percent, Section, Stat
 
 const SENDERS = ['FR', 'CR', 'CORP'];
 export const partnerMenu = [
-  { to: '/partner', label: 'Home', end: true }, { to: '/partner/jobs', label: 'Jobs', roles: SENDERS }, { to: '/partner/referrals', label: 'My candidates', roles: SENDERS }, { to: '/partner/screening', label: 'Full-cycle work', roles: ['FR'] },
-  { to: '/partner/leads', label: 'My clients', roles: ['CAP'] }, { to: '/partner/invoices', label: 'Client payments', roles: ['CAP'] }, { to: '/partner/earnings', label: 'Earnings' }, { to: '/partner/disputes', label: 'Disputes' }, { to: '/partner/profile', label: 'Profile' },
+  { to: '/partner', label: 'Home', icon: 'home', end: true, main: true },
+  { to: '/partner/jobs', label: 'Jobs', icon: 'case', roles: SENDERS, main: true },
+  { to: '/partner/referrals', label: 'My candidates', icon: 'people', roles: SENDERS, main: true },
+  { to: '/partner/leads', label: 'My clients', icon: 'building', roles: ['CAP'], main: true },
+  { to: '/partner/invoices', label: 'Client payments', icon: 'paper', roles: ['CAP'], main: true },
+  { to: '/partner/earnings', label: 'Earnings', icon: 'rupee', main: true },
+  { to: '/partner/profile', label: 'Profile', icon: 'person', main: true },
+  { to: '/partner/screening', label: 'Full-cycle work', icon: 'check', roles: ['FR'] },
+  { to: '/partner/disputes', label: 'Disputes', icon: 'chat' },
 ];
 
 const STAGES = [['WAITING', 'Waiting for their yes'], ['NEW', 'Agreed'], ['SCREENING', 'Screening'], ['INTERVIEW', 'With the client'], ['SELECTED', 'Selected'], ['JOINED', 'Joined']];

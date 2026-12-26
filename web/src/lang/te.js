@@ -27,6 +27,7 @@ export default {
   'Choose a new password': 'కొత్త పాస్‌వర్డ్ పెట్టుకోండి',
   'Set up two-step sign-in': 'రెండు దశల సైన్ ఇన్ సెట్ చేయండి',
   Menu: 'మెనూ',
+  More: 'మరిన్ని', 'Main pages': 'ముఖ్యమైన పేజీలు',
   'Sign out': 'సైన్ అవుట్',
   'Password changed. Other devices were signed out.': 'పాస్‌వర్డ్ మారింది. మిగతా ఫోన్లు, కంప్యూటర్లలో సైన్ అవుట్ అయింది.',
   'No connection. Check your internet and try again.': 'ఇంటర్నెట్ అందడం లేదు. కనెక్షన్ చూసి మళ్లీ ప్రయత్నించండి.',
