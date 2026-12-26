@@ -17,12 +17,31 @@ const FOUNDER = ['SUPER_ADMIN'];
 const HIRING = ['SUPER_ADMIN', 'RECRUITER'];
 const MONEY = ['SUPER_ADMIN', 'FINANCE'];
 const FRAUD = ['SUPER_ADMIN', 'FRAUD_REVIEWER'];
+const RECRUITER = ['RECRUITER'];
+const FINANCE = ['FINANCE'];
+const REVIEWER = ['FRAUD_REVIEWER'];
+// main: who sees the page in the menu itself. For everyone else it is under "More", in its group.
 export const staffMenu = [
-  { to: '/staff/calls', label: 'My calls', roles: ['RECRUITER'] },
-  { to: '/staff', label: 'Dashboard', end: true }, { to: '/staff/applications', label: 'Candidates' }, { to: '/staff/calls', label: 'Calls', roles: FOUNDER }, { to: '/staff/jobs', label: 'Jobs' }, { to: '/staff/clients', label: 'Clients', roles: HIRING },
-  { to: '/staff/partners', label: 'Partners' }, { to: '/staff/finance', label: 'Finance', roles: MONEY }, { to: '/staff/money-checks', label: 'Money checks', roles: MONEY }, { to: '/staff/monthly-check', label: 'Monthly check', roles: FOUNDER },
-  { to: '/staff/disputes', label: 'Disputes' }, { to: '/staff/fraud', label: 'Fraud', roles: FRAUD }, { to: '/staff/problem-reports', label: 'Problem reports', roles: FRAUD }, { to: '/staff/rates', label: 'Rates', roles: FOUNDER }, { to: '/staff/reports', label: 'Reports', roles: MONEY },
-  { to: '/staff/audit', label: 'Audit log', roles: FRAUD }, { to: '/staff/contacts', label: 'TeamLink contacts', roles: HIRING }, { to: '/staff/privacy', label: 'Privacy', roles: HIRING }, { to: '/staff/users', label: 'Staff', roles: FOUNDER }, { to: '/staff/account', label: 'My account' },
+  { to: '/staff/calls', label: 'My calls', icon: 'phone', roles: RECRUITER, main: true },
+  { to: '/staff', label: 'Dashboard', icon: 'home', end: true, main: true },
+  { to: '/staff/applications', label: 'Candidates', icon: 'people', main: HIRING, group: 'Hiring' },
+  { to: '/staff/jobs', label: 'Jobs', icon: 'case', main: HIRING, group: 'Hiring' },
+  { to: '/staff/clients', label: 'Clients', icon: 'building', roles: HIRING, main: true },
+  { to: '/staff/partners', label: 'Partners', icon: 'partner', main: true },
+  { to: '/staff/finance', label: 'Finance', icon: 'rupee', roles: MONEY, main: true },
+  { to: '/staff/calls', label: 'Calls', roles: FOUNDER, group: 'Hiring' },
+  { to: '/staff/contacts', label: 'TeamLink contacts', roles: HIRING, group: 'Hiring' },
+  { to: '/staff/money-checks', label: 'Money checks', icon: 'check', roles: MONEY, main: FINANCE, group: 'Money' },
+  { to: '/staff/monthly-check', label: 'Monthly check', roles: FOUNDER, group: 'Money' },
+  { to: '/staff/rates', label: 'Rates', roles: FOUNDER, group: 'Money' },
+  { to: '/staff/reports', label: 'Reports', icon: 'paper', roles: MONEY, main: FINANCE, group: 'Money' },
+  { to: '/staff/fraud', label: 'Fraud', icon: 'shield', roles: FRAUD, main: REVIEWER, group: 'Safety' },
+  { to: '/staff/disputes', label: 'Disputes', icon: 'chat', main: REVIEWER, group: 'Safety' },
+  { to: '/staff/problem-reports', label: 'Problem reports', icon: 'paper', roles: FRAUD, main: REVIEWER, group: 'Safety' },
+  { to: '/staff/privacy', label: 'Privacy', roles: HIRING, group: 'Safety' },
+  { to: '/staff/audit', label: 'Audit log', roles: FRAUD, group: 'Safety' },
+  { to: '/staff/users', label: 'Staff', roles: FOUNDER, group: 'Settings' },
+  { to: '/staff/account', label: 'My account', group: 'Settings' },
 ];
 const useRole = () => { const { me } = useOutletContext(); return (list) => list.includes(me.role); };
 const Who = ({ p }) => <Two top={p.name} under={p.code === 'TEAMLINK' ? 'Put forward by staff' : `${p.code}, ${ROLE[p.role].toLowerCase()}`} />;
@@ -42,11 +61,27 @@ function Pipeline({ stages }) {
   );
 }
 
+// The first few, most urgent first. The rest open on one click, and the heading counts them all.
+const TODO_SHOWN = 6;
+function Todo({ rows }) {
+  const [all, setAll] = useState(false);
+  const fits = rows.length <= TODO_SHOWN + 1; // never hide a single row
+  return (
+    <Section title={<>To do {rows.length > 0 && <span className="count">{rows.length}</span>}</>}>
+      {rows.length ? <ul className="todo">
+        {(all || fits ? rows : rows.slice(0, TODO_SHOWN)).map(([n, one, text, to]) => <li key={text}><Link to={to}><strong>{n}</strong><span>{n === 1 ? one : text}</span></Link></li>)}
+        {!fits && <li><button className="more-rows" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${rows.length - TODO_SHOWN} more`}</button></li>}
+      </ul> : <div className="empty">Nothing is waiting for you.</div>}
+    </Section>
+  );
+}
+
 export function Dashboard() {
   const load = useLoad('/staff/dashboard');
   const can = useRole();
+  const { me } = useOutletContext();
   return (
-    <Page title="Dashboard">
+    <Page title={`Hello, ${me.name.split(' ')[0]}`}>
       {can(['RECRUITER']) && <MyCalls />}
       <Loaded load={load}>{(d) => {
         const q = d.queues;
@@ -70,7 +105,7 @@ export function Dashboard() {
             <Stat label="Paid this month" value={rupees(d.money.paidThisMonth)} note="Before GST and TDS" />
           </div>}
           <div className="split">
-            <Section title="Needs attention">{todo.length ? <ul className="todo">{todo.map(([n, one, text, to]) => <li key={text}><Link to={to}><strong>{n}</strong><span>{n === 1 ? one : text}</span></Link></li>)}</ul> : <div className="empty">Nothing is waiting for you.</div>}</Section>
+            <Todo rows={todo} />
             <Section title="Candidates by stage"><Pipeline stages={d.stages} /></Section>
           </div>
           <div className="split">

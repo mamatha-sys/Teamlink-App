@@ -13,7 +13,7 @@ const server = fileURLToPath(new URL('../../server/src/', import.meta.url));
 const SKIP = new Set(['Staff sign in', 'Fraud confirmed', 'Cleared', 'Needs approval', 'Check this', 'Name matches', 'To approve', 'Low risk', 'Look closely', 'High risk', 'Super Admin', 'Recruiter', 'Finance', 'Fraud reviewer',
   'TeamLink Consultants', 'cybercrime.gov.in', 'Content-Type', 'Asia/Kolkata', 'btn small', 'Your role does not include this action.', '{label} is above the ₹2 crore limit.', '{label} cannot be above {max}%.', '{label} is too high.', 'Missing', 'A {value} payout cannot be taken out.', 'Choose {label}.',
   "Only this month's check can be changed. It covers everything since the last one."]);
-const SKIP_CODE = ['NOTICE', 'Account']; // the consent notice holds its own three languages; Account is the staff page
+const SKIP_CODE = ['NOTICE', 'Account', 'ICONS']; // ICONS are drawings; the consent notice holds its own three languages; Account is the staff page
 const nodes = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.entries(v).filter(([k]) => k !== 'parent').map(([, x]) => x) : []).filter((x) => x && typeof x === 'object');
 const read = (file) => { const text = fs.readFileSync(file, 'utf8'); return { file, text, body: parseSync(file, text).program.body }; };
 const names = (n, out = new Set()) => { if (['Identifier', 'JSXIdentifier'].includes(n.type)) out.add(n.name); nodes(n).forEach((x) => names(x, out)); return out; };

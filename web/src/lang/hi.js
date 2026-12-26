@@ -27,6 +27,7 @@ export default {
   'Choose a new password': 'नया पासवर्ड चुनें',
   'Set up two-step sign-in': 'दो-चरण साइन इन सेट करें',
   Menu: 'मेन्यू',
+  More: 'और देखें', 'Main pages': 'मुख्य पेज',
   'Sign out': 'साइन आउट',
   'Password changed. Other devices were signed out.': 'पासवर्ड बदल गया। बाकी फ़ोन और कंप्यूटर से साइन आउट कर दिया गया।',
   'No connection. Check your internet and try again.': 'इंटरनेट नहीं मिल रहा। कनेक्शन देखकर फिर कोशिश करें।',
