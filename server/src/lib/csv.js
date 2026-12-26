@@ -1,10 +1,11 @@
 // Opens in Excel. A text cell that starts like a formula gets a leading quote,
-// so a name typed as "=HYPERLINK(...)" stays text.
+// so a name typed as "=HYPERLINK(...)" stays text. Some versions also read full-width signs,
+// skip spaces in front, or split at a semicolon or tab.
 const cell = (v) => {
   if (v == null) return '';
   if (typeof v === 'number') return String(v);
-  const s = /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const s = /^(\s*[=+\-@＝＋－＠]|[\t\r\n])/.test(v) ? `'${v}` : String(v);
+  return /[",;\t\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
 export function toCsv(rows) {

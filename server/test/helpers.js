@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { createApp } from '../src/app.js';
@@ -12,15 +13,27 @@ export const app = createApp();
 export { db };
 export const PASSWORD = 'correct horse 42';
 const passwordHash = bcrypt.hashSync(PASSWORD, 4);
-export const pdf = Buffer.from('%PDF-1.4 test file');
+export const pdf = Buffer.from('%PDF-1.4 test file\n%%EOF');
 export const daysAgo = (n) => ymd(addDays(today(), -n));
 
 export async function wipe() {
   const tables = await db.$queryRaw`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   vi.useRealTimers();
   policy.trustHoldDays.NEW = 30;
-  await db.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
+  const kept = ['AuditLog', 'CommissionEntry']; // these refuse TRUNCATE
+  await db.$transaction([
+    ...kept.map((t) => db.$executeRawUnsafe(`ALTER TABLE "${t}" DISABLE TRIGGER "${t}_no_truncate"`)),
+    db.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`),
+    ...kept.map((t) => db.$executeRawUnsafe(`ALTER TABLE "${t}" ENABLE TRIGGER "${t}_no_truncate"`)),
+  ]);
 }
+
+// Shapes old records that the database itself would refuse to change.
+export const forge = async (table, write) => {
+  const triggers = (state) => db.$executeRawUnsafe(`ALTER TABLE "${table}" ${state} TRIGGER USER`);
+  await triggers('DISABLE');
+  try { return await write(); } finally { await triggers('ENABLE'); }
+};
 
 // Moves the server's clock (dates only) and keeps everyone signed in.
 export async function travel(date) {
@@ -86,13 +99,13 @@ export async function agreement(w, extra = {}) {
   const last = await db.clientAgreement.findFirst({ where: { clientId: w.client.id }, orderBy: { version: 'desc' } });
   return db.clientAgreement.create({ data: { clientId: w.client.id, version: (last?.version ?? 0) + 1, signedOn: new Date('2020-01-01'), fileId: 'f', feeBp: 833, replacementDays: 90, paymentDays: 30, referralShareBp: 2000, status: 'APPROVED', createdById: w.fin1.user.id, decidedById: w.admin.user.id, decidedAt: new Date(), ...extra } });
 }
-export const job = (w, extra = {}) => db.requirement.create({ data: { code: `JOB-T${(n += 1)}`, clientId: w.client.id, title: 'Sales Manager', ctcFrom: 120_000_000, ctcTo: 150_000_000, openToAll: true, createdById: w.admin.user.id, ...extra } });
+export const job = (w, extra = {}) => db.requirement.create({ data: { code: `JOB-T${(n += 1)}`, clientId: w.client.id, title: 'Sales Manager', ctcFrom: 120_000_000, ctcTo: 150_000_000, openings: 5, openToAll: true, createdById: w.admin.user.id, ...extra } });
 // A client partner who already owns the client.
 export const owns = (w, p, clockStart, extra = {}) => db.ownershipClaim.create({ data: { subjectType: 'CLIENT', subjectId: w.client.id, partnerId: p.partner.id, status: 'ACTIVE', clockStart: new Date(clockStart), endsAt: new Date('2036-01-01'), ...extra } });
 
 export const share = (w, p, jobId = w.job.id) => db.jobShare.create({ data: { requirementId: jobId, partnerId: p.partner.id } });
 export const person = (extra = {}) => ({ name: `Anil Kumar ${'abcdefghij'[(n += 1) % 10]}${n}`, dob: '1995-05-05', phone: uniquePhone(), email: `person${n}@mail.test`, accept: true, spoken: true, ...extra });
-export const refer = (w, p, who = person(), jobId = w.job.id) => p.post('/partner/referrals', { jobId, ...who }, pdf);
+export const refer = (w, p, who = person(), jobId = w.job.id) => p.post('/partner/referrals', { jobId, ...who }, Buffer.concat([pdf, Buffer.from(` of ${who.name} ${who.phone}`)])); // everyone has their own resume
 
 export async function consentLink(w, submissionId) {
   const { body } = await w.recruiter.post(`/staff/submissions/${submissionId}/consent-link`).expect(200);
@@ -108,16 +121,31 @@ export async function agreed(w, p, who, jobId) {
   await consent(w, (await latest()).id);
   return (await latest()).application;
 }
+// Everything TeamLink checks before the client and before an offer (R-22).
+export async function checked(w, a) {
+  for (const body of [{ kind: 'PHOTO_ID', how: 'VIDEO_CALL' }, { kind: 'COUNCIL', how: 'REGISTER', reference: 'TS-1234' }, { kind: 'EXPERIENCE', how: 'UAN' }, { kind: 'DEGREE', how: 'DIGILOCKER' }]) {
+    await w.recruiter.post(`/staff/screening/${a.id}/checks`, { result: 'PASSED', note: 'Documents seen', ...body }).expect(200);
+  }
+}
+// Answers unlike anyone else's.
+export function screeningForm(extra = {}) {
+  const words = (count) => Array.from({ length: count }, () => randomBytes(4).toString('hex')).join(' ');
+  return { spokeOn: ymd(today()), work: words(8), skills: words(8), reason: words(5), concerns: words(5), expectedCtc: 1_200_000, noticeDays: 30, ...extra };
+}
+export const score = (w, a, points = 2) => w.recruiter.post(`/staff/screening/${a.id}/score`, { SCREENING: points, DOCUMENTS: points, INTERVIEW: points, OFFER: points, JOINING: points, reason: 'Seen in the call notes' });
 export async function selected(w, a) {
   const claim = await claimOf(a);
   if (claim.status === 'PENDING') await w.recruiter.post(`/staff/claims/${claim.id}/call`, { result: 'CONFIRMED', note: 'Knows the partner, paid nothing' }).expect(200);
-  for (const to of ['SCREENING', 'INTERVIEW', 'SELECTED']) await w.recruiter.post(`/staff/applications/${a.id}/stage`, { to, checked: true, note: 'Documents seen' }).expect(200);
+  await checked(w, a);
+  for (const to of ['SCREENING', 'INTERVIEW', 'SELECTED']) await w.recruiter.post(`/staff/applications/${a.id}/stage`, { to, note: 'Documents seen' }).expect(200);
 }
 // From sent to joined, the way staff do it.
 export async function joined(w, p, { on = daysAgo(100), ctc = 1_200_000, tier = '', who, jobId, replacementFor = '' } = {}) {
   const a = await agreed(w, p, who, jobId);
   await selected(w, a);
-  await w.recruiter.post(`/staff/applications/${a.id}/join`, { joiningDate: on, offeredCtc: ctc, tier: tier || (p.partner.role === 'FR' ? 'SOURCING' : ''), replacementFor }, pdf).expect(200);
+  if (tier === 'FULL_CYCLE') await p.post(`/partner/screening/${a.id}`, screeningForm()).expect(201);
+  if (p.partner.role === 'FR') await score(w, a, tier === 'FULL_CYCLE' ? 2 : 0).expect(200);
+  await w.recruiter.post(`/staff/applications/${a.id}/join`, { joiningDate: on, offeredCtc: ctc, replacementFor }, pdf).expect(200);
   return db.application.findUnique({ where: { id: a.id } });
 }
 export async function invoice(w, a, on = ymd(a.joiningDate)) {
@@ -133,11 +161,17 @@ export async function receive(w, inv, { part = 1, on = daysAgo(1), match = true 
 export const confirmStay = (w, a) => w.recruiter.post(`/staff/applications/${a.id}/guarantee`, { note: 'HR confirmed by email' }).expect(200);
 export const entries = (where = {}) => db.commissionEntry.findMany({ where, orderBy: { createdAt: 'asc' } });
 
+// Finance downloads the approved file, gives it to the bank, and shows the portal which file that was.
+export async function sendToBank(w, runId) {
+  const file = await w.fin1.get(`/staff/runs/${runId}/file`).expect(200);
+  await w.fin1.post(`/staff/runs/${runId}/sent`, {}, Buffer.from(file.text)).expect(200);
+}
 // Finance prepares, the Super Admin approves, Finance pays.
 export async function payRun(w, on) {
   const { body } = await w.fin1.post('/staff/runs').expect(201);
   await w.admin.post(`/staff/runs/${body.id}/approve`).expect(200);
   await travel(on);
+  await sendToBank(w, body.id);
   const payouts = await db.payout.findMany({ where: { runId: body.id, status: 'APPROVED' } });
   for (const p of payouts) await w.fin1.post(`/staff/payouts/${p.id}/pay`, { paidOn: on, reference: `NEFT${p.number}` }).expect(200);
   return payouts;

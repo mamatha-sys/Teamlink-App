@@ -40,6 +40,8 @@ enum PartnerStatus {
   ACTIVE
   SUSPENDED
   REJECTED
+  ENDED // the agreement ended (R-13); earned commission is still paid
+  REMOVED // for good: the fraud ladder ended here
 }
 
 enum BankStatus {
@@ -142,6 +144,8 @@ enum EntryType {
   CREDIT
   HELD_BACK
   RELEASE
+  FORFEIT // lost after a confirmed breach
+  RESTORED // given back when an appeal wins
 }
 
 enum PayoutStatus {
@@ -182,9 +186,11 @@ model User {
   bankHash   String?
   disabledAt DateTime?
 
-  createdAt DateTime        @default(now())
-  sessions  Session[]
-  relatives StaffRelative[]
+  createdAt         DateTime        @default(now())
+  sessions          Session[]
+  relatives         StaffRelative[]
+  panHash           String? // staff only: keyed hash of their PAN, so a partner cannot use it
+  tempPasswordUntil DateTime? // a password given by the Super Admin stops working then
 }
 
 // Declared by staff: a relative cannot be a partner.
@@ -246,20 +252,34 @@ model Partner {
   verifiedAt     DateTime?
   createdAt      DateTime      @default(now())
 
-  user         User?
-  bankAccounts PartnerBankAccount[]
-  leads        ClientLead[]
-  shares       JobShare[]
-  submissions  Submission[]
-  applications Application[]
-  claims       OwnershipClaim[]
-  disputes     Dispute[]
-  entries      CommissionEntry[]
-  payouts      Payout[]
-  signals      FraudSignal[]
-  cases        FraudCase[]
-  notices      PartnerNotice[]
-  followUps    FollowUp[]
+  user            User?
+  bankAccounts    PartnerBankAccount[]
+  leads           ClientLead[]
+  shares          JobShare[]
+  submissions     Submission[]
+  applications    Application[]
+  claims          OwnershipClaim[]
+  disputes        Dispute[]
+  entries         CommissionEntry[]
+  payouts         Payout[]
+  signals         FraudSignal[]
+  cases           FraudCase[]
+  notices         PartnerNotice[]
+  followUps       FollowUp[]
+  nomineeName     String?
+  nomineeRelation String?
+  nomineePhone    String?
+  nomineeOn       DateTime?            @db.Date // the day it was last saved
+  endings         PartnerEnding[]
+  erasedAt        DateTime? // personal details removed
+  keepUntil       DateTime?            @db.Date // tax records: what is left goes after this day
+  familyId        String? // accounts of one family share this; slabs are counted together (R-19)
+  waivers         LimitWaiver[]
+  isTest          Boolean              @default(false) // never paid, and cannot be unmarked
+  suspendedUntil  DateTime?            @db.Date // set by a fraud decision; the suspension ends by itself
+  connections     ClientConnection[]
+  reports         ProblemReport[]
+  phoneVerifiedAt DateTime? // proved with a code by SMS
 
   @@index([status])
 }
@@ -296,6 +316,8 @@ model PartnerBankAccount {
   verifiedAt   DateTime?
   createdAt    DateTime   @default(now())
   payouts      Payout[]
+  forNominee   Boolean    @default(false)
+  enteredById  String? // staff, for a nominee's account only
 
   @@index([partnerId])
   @@index([accountHash])
@@ -324,11 +346,22 @@ model Client {
   requirements Requirement[]
   invoices     ClientInvoice[]
   agreements   ClientAgreement[]
+  // R-09, R-10. The group's oldest client is its head: ownership and the clock sit there.
+  groupId      String? // null when this client is alone, or is the head itself
+  cin          String?
+  directors    String[]           @default([]) // DINs, to notice one owner behind two companies
+  registeredOn DateTime?          @db.Date
+  kycNote      String?
+  kycById      String?
+  kycAt        DateTime?
+  isTest       Boolean            @default(false)
+  connections  ClientConnection[]
 
   @@index([nameKey])
   @@index([domain])
   @@index([phoneKey])
   @@index([pan])
+  @@index([groupId])
 }
 
 // What the client signed. One person enters it, the Super Admin checks it against the PDF.
@@ -355,6 +388,7 @@ model ClientAgreement {
   createdAt       DateTime       @default(now())
   submissions     Submission[]
   applications    Application[]
+  capSignatory    String? // who signed the disclosure for the client: not HR
 
   @@unique([clientId, version])
 }
@@ -447,6 +481,9 @@ model Candidate {
 
   submissions  Submission[]
   applications Application[]
+  erasedAt     DateTime? // personal details removed
+  keepUntil    DateTime?     @db.Date // tax records: what is left goes after this day
+  isTest       Boolean       @default(false)
 
   @@index([nameKey])
 }
@@ -498,6 +535,8 @@ model Submission {
   createdAt       DateTime          @default(now())
   consents        ConsentRequest[]
   signals         FraudSignal[]
+  resumePrint     ResumePrint?
+  forwarded       Boolean           @default(false) // TeamLink's own proposal to a candidate it already has (R-21)
 
   @@index([partnerId, createdAt])
   @@index([phoneKey])
@@ -543,10 +582,20 @@ model Application {
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
 
-  submission Submission?
-  events     StageEvent[]
-  invoice    ClientInvoice?
-  entries    CommissionEntry[]
+  submission         Submission?
+  events             StageEvent[]
+  invoice            ClientInvoice?
+  entries            CommissionEntry[]
+  screening          ScreeningForm[]
+  tierScores         TierScore[]
+  checks             CandidateCheck[]
+  capLevel           Int? // 1 when the client partner's agreement had already ended
+  forwarded          Boolean           @default(false) // put forward by TeamLink, not sent by a partner (R-21)
+  creditPartnerId    String? // the recruiter who earns on a forwarded candidate, worked out on joining
+  positionReview     ApprovalStatus? // a second commission on one position (R-26)
+  positionReviewNote String?
+  positionReviewById String?
+  positionReviewAt   DateTime?
 
   @@unique([candidateId, requirementId])
   @@index([partnerId])
@@ -579,28 +628,33 @@ model ConsentRequest {
   deviceId      String?
   createdById   String
   createdAt     DateTime      @default(now())
+  withdrawnAt   DateTime?
 
   @@index([submissionId])
 }
 
 model OwnershipClaim {
-  id           String      @id @default(cuid())
+  id           String          @id @default(cuid())
   subjectType  SubjectType
   subjectId    String
   partnerId    String
-  partner      Partner     @relation(fields: [partnerId], references: [id])
-  status       ClaimStatus @default(PENDING)
-  startsAt     DateTime    @default(now())
+  partner      Partner         @relation(fields: [partnerId], references: [id])
+  status       ClaimStatus     @default(PENDING)
+  startsAt     DateTime        @default(now())
   endsAt       DateTime
   decidedById  String? // the person who checked TeamLink
   decidedAt    DateTime?
   decisionNote String?
   // Client ownership only.
-  clockStart   DateTime?   @db.Date // signing or first invoice, whichever came first
-  reactivation Boolean     @default(false)
-  noticeOn     DateTime?   @db.Date // written notice: no payment follow-up for two quarters
-  createdAt    DateTime    @default(now())
+  clockStart   DateTime?       @db.Date // signing or first invoice, whichever came first
+  reactivation Boolean         @default(false)
+  noticeOn     DateTime?       @db.Date // written notice: no payment follow-up for two quarters
+  createdAt    DateTime        @default(now())
   disputes     Dispute[]
+  calls        CandidateCall[]
+  // Set when the client partner's agreement ends (R-13).
+  endedOn      DateTime?       @db.Date
+  tailUntil    DateTime?       @db.Date // last joining date that still earns, at the level 1 rate
 
   @@index([subjectType, subjectId])
   @@index([partnerId])
@@ -658,6 +712,7 @@ model CreditNote {
   approvedById String?
   approvedAt   DateTime?
   createdAt    DateTime      @default(now())
+  kind         CreditKind    @default(CREDIT_NOTE)
 
   @@index([invoiceId])
 }
@@ -677,41 +732,44 @@ model FollowUp {
 }
 
 model ClientPayment {
-  id           String        @id @default(cuid())
+  id           String            @id @default(cuid())
   invoiceId    String
-  invoice      ClientInvoice @relation(fields: [invoiceId], references: [id])
+  invoice      ClientInvoice     @relation(fields: [invoiceId], references: [id])
   amount       Int // bank receipt plus TDS
-  tds          Int           @default(0) // withheld by the client
-  receivedOn   DateTime      @db.Date
-  reference    String        @unique
+  tds          Int               @default(0) // withheld by the client
+  receivedOn   DateTime          @db.Date
+  reference    String            @unique
   recordedById String
   matchedById  String? // found on the bank statement by a second person
   matchedAt    DateTime?
-  createdAt    DateTime      @default(now())
+  createdAt    DateTime          @default(now())
+  entries      CommissionEntry[]
 
   @@index([invoiceId])
 }
 
 // Add-only ledger (a trigger refuses UPDATE and DELETE). A correction is a new row.
 model CommissionEntry {
-  id             String       @id @default(cuid())
+  id             String         @id @default(cuid())
   applicationId  String
-  application    Application  @relation(fields: [applicationId], references: [id])
+  application    Application    @relation(fields: [applicationId], references: [id])
   partnerId      String
-  partner        Partner      @relation(fields: [partnerId], references: [id])
+  partner        Partner        @relation(fields: [partnerId], references: [id])
   kind           ShareKind
-  bucket         Bucket       @default(MAIN)
+  bucket         Bucket         @default(MAIN)
   type           EntryType
   amount         Int
   rateBp         Int?
   netFee         Int? // the collected fee this line was worked out on
-  receivedOn     DateTime?    @db.Date
-  holdUntil      DateTime     @db.Date
-  idempotencyKey String       @unique
+  receivedOn     DateTime?      @db.Date
+  holdUntil      DateTime       @db.Date
+  idempotencyKey String         @unique
   note           String?
   createdById    String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime       @default(now())
   lines          PayoutLine[]
+  paymentId      String? // the matched client payment an EARNED line comes from
+  payment        ClientPayment? @relation(fields: [paymentId], references: [id], onDelete: Restrict)
 
   @@index([partnerId])
   @@index([applicationId])
@@ -731,6 +789,9 @@ model PayoutRun {
   fileHash     String?
   createdAt    DateTime     @default(now())
   payouts      Payout[]
+  sentHash     String? // of the file really given to the bank; must equal fileHash
+  sentAt       DateTime?
+  sentById     String?
 }
 
 model Payout {
@@ -754,19 +815,21 @@ model Payout {
   cancelledAt   DateTime?
   createdAt     DateTime           @default(now())
   lines         PayoutLine[]
+  audit         PayoutAudit?
 
   @@index([partnerId])
   @@index([status])
 }
 
 model PayoutLine {
-  id       String          @id @default(cuid())
-  payoutId String
-  payout   Payout          @relation(fields: [payoutId], references: [id])
-  entryId  String
-  entry    CommissionEntry @relation(fields: [entryId], references: [id])
-  amount   Int
-  active   Boolean         @default(true) // false once the payout is cancelled
+  id           String            @id @default(cuid())
+  payoutId     String
+  payout       Payout            @relation(fields: [payoutId], references: [id])
+  entryId      String
+  entry        CommissionEntry   @relation(fields: [entryId], references: [id])
+  amount       Int
+  active       Boolean           @default(true) // false once the payout is cancelled
+  monthlyCheck MonthlyCheckLine?
 
   @@index([payoutId])
   @@index([entryId])
@@ -790,16 +853,27 @@ model FraudSignal {
 }
 
 model FraudCase {
-  id          String        @id @default(cuid())
-  code        String        @unique
-  partnerId   String
-  partner     Partner       @relation(fields: [partnerId], references: [id])
-  status      CaseStatus    @default(OPEN)
-  decision    String?
-  decidedById String?
-  decidedAt   DateTime?
-  createdAt   DateTime      @default(now())
-  signals     FraudSignal[]
+  id              String          @id @default(cuid())
+  code            String          @unique
+  partnerId       String
+  partner         Partner         @relation(fields: [partnerId], references: [id])
+  status          CaseStatus      @default(OPEN)
+  decision        String?
+  decidedById     String?
+  decidedAt       DateTime?
+  createdAt       DateTime        @default(now())
+  signals         FraudSignal[]
+  // The written decision, and one appeal to a Super Admin who did not make it (section 10.4).
+  breach          String?
+  step            PenaltyStep?
+  forfeited       String[]        @default([]) // applications whose commission was taken in full
+  appeal          String?
+  appealedAt      DateTime?
+  appealAnswer    String?
+  appealById      String?
+  appealDecidedAt DateTime?
+  reports         ProblemReport[]
+  blocks          BlockedKey[]
 
   @@index([status])
 }
@@ -835,4 +909,511 @@ model AuditLog {
   hash      String   @unique
 
   @@index([entity, entityId])
+}
+
+enum EmailStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+}
+
+// Emails waiting to go out, written in the same transaction as the change they tell about.
+model EmailOutbox {
+  id        String      @id @default(cuid())
+  key       String      @unique // one event, one email to each address
+  to        String
+  partnerId String?
+  subject   String
+  body      String
+  status    EmailStatus @default(QUEUED)
+  attempts  Int         @default(0)
+  nextAt    DateTime
+  startedAt DateTime?
+  sentAt    DateTime?
+  error     String?
+  createdAt DateTime    @default(now())
+
+  @@index([status, nextAt])
+  @@index([partnerId])
+}
+
+// Signals about an employee. Kept apart from FraudSignal because only a Super Admin
+// may see them, and never the employee they are about.
+model StaffAlert {
+  id           String    @id @default(cuid())
+  code         String
+  points       Int
+  userId       String
+  partnerId    String?
+  evidence     String
+  dedupeKey    String    @unique
+  createdAt    DateTime  @default(now())
+  reviewNote   String?
+  reviewedById String?
+  reviewedAt   DateTime?
+
+  @@index([userId])
+}
+
+// The last India day on which each daily job finished.
+model JobRun {
+  name       String   @id
+  day        DateTime @db.Date
+  finishedAt DateTime
+}
+
+// The TeamLink call after consent. One open row per claim; closed rows are the history.
+model CandidateCall {
+  id             String         @id @default(cuid())
+  claimId        String
+  claim          OwnershipClaim @relation(fields: [claimId], references: [id])
+  recruiterId    String // chosen at random by the system
+  assignedAt     DateTime
+  dueAt          DateTime
+  endedAt        DateTime?
+  endReason      String? // RECORDED, LATE or INACTIVE
+  result         String?
+  recordedById   String?
+  overrideReason String? // a Super Admin recorded it instead
+
+  @@index([recruiterId])
+}
+
+enum CheckKind {
+  PHOTO_ID
+  COUNCIL
+  EXPERIENCE
+  DEGREE
+}
+
+enum CheckResult {
+  PASSED
+  FAILED
+  NOT_NEEDED
+}
+
+// A freelance recruiter's own screening of a candidate, sent once. It is needed for the full-cycle share.
+model ScreeningForm {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id])
+  partnerId     String
+  spokeOn       DateTime    @db.Date
+  work          String
+  skills        String
+  reason        String
+  concerns      String
+  currentCtc    Int? // paise per year
+  expectedCtc   Int
+  noticeDays    Int
+  similarityBp  Int // how much of the text appears in earlier forms
+  similarTo     String? // code of the closest earlier application, staff only
+  createdAt     DateTime    @default(now())
+
+  @@unique([applicationId, partnerId])
+}
+
+// TeamLink's score of the recruiter's work on one candidate. It decides the share; the partner reads the reason.
+model TierScore {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id])
+  partnerId     String
+  scores        Json // points for each part of the work
+  total         Int
+  tier          FrTier
+  result        String // why the system chose this tier
+  reason        String // what the TeamLink recruiter wrote
+  decidedById   String
+  decidedAt     DateTime    @default(now())
+
+  @@unique([applicationId, partnerId])
+}
+
+// What TeamLink itself checked about a candidate (R-22), one row per check. Earlier answers stay in the audit log.
+model CandidateCheck {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id])
+  kind          CheckKind
+  result        CheckResult
+  how           String?
+  reference     String? // the registration number, or the employer's contact that was used
+  note          String
+  checkedById   String
+  checkedAt     DateTime    @default(now())
+
+  @@unique([applicationId, kind])
+}
+
+enum NameCheckKind {
+  PAN
+  BANK
+}
+
+enum NameResult {
+  SAME
+  CLOSE // only initials differ; the approver should look
+  DIFFERENT
+  INVALID // the PAN or account does not exist or is not active
+  FAILED // the lookup service gave no answer
+}
+
+// Every check of the name on a PAN or bank account. Holds no PAN or account number.
+model NameCheck {
+  id          String        @id @default(cuid())
+  partnerId   String
+  kind        NameCheckKind
+  subjectId   String // the partner's panHash, or the bank account's id
+  result      NameResult
+  name        String?
+  typed       Boolean       @default(false) // by a person, not from the lookup service
+  reference   String? // the service's own number for this lookup
+  createdById String
+  createdAt   DateTime      @default(now())
+
+  @@index([partnerId])
+  @@index([subjectId])
+}
+
+// One ticked part of the founder's monthly check. No row means not done.
+model MonthlyCheck {
+  id          String   @id @default(cuid())
+  month       String // 2026-06
+  part        String
+  note        String?
+  seenTo      DateTime // the list was loaded then; next month's starts here
+  checkedById String
+  checkedAt   DateTime
+
+  @@unique([month, part])
+}
+
+// The random payments to trace, chosen once a month. Add-only (a trigger refuses UPDATE and DELETE).
+model MonthlyCheckLine {
+  id           String     @id @default(cuid())
+  month        String
+  slot         Int
+  payoutLineId String     @unique
+  line         PayoutLine @relation(fields: [payoutLineId], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@unique([month, slot])
+}
+
+// For noticing one resume used for several people. Holds numbers made from the text, never the text.
+model ResumePrint {
+  submissionId String     @id
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  sha256       String
+  sketch       Int[]
+  createdAt    DateTime   @default(now())
+
+  @@index([sha256])
+  @@index([sketch], type: Gin)
+}
+
+enum EndingKind {
+  NO_CAUSE // TeamLink ended it without cause: the only one with a further 12 months
+  CAUSE
+  PARTNER_LEFT
+  DEATH
+}
+
+// The end of a partner's agreement. One Super Admin asks, another approves.
+model PartnerEnding {
+  id            String         @id @default(cuid())
+  partnerId     String
+  partner       Partner        @relation(fields: [partnerId], references: [id])
+  kind          EndingKind
+  reason        String
+  endedOn       DateTime?      @db.Date // the date of death, or the day it was approved
+  status        ApprovalStatus @default(DRAFT)
+  requestedById String
+  decidedById   String?
+  decidedAt     DateTime?
+  createdAt     DateTime       @default(now())
+
+  @@index([partnerId])
+}
+
+enum PrivacyRequestKind {
+  SEE
+  CORRECT
+  ERASE
+  WITHDRAW
+}
+
+enum PrivacyRequestStatus {
+  OPEN
+  DONE
+  REFUSED
+}
+
+// A person asking about their own data. The contact details go once an erasure is closed.
+model PrivacyRequest {
+  id                  String               @id @default(cuid())
+  code                String               @unique
+  kind                PrivacyRequestKind
+  name                String?
+  phone               String?
+  phoneKey            String?
+  email               String?
+  emailKey            String?
+  message             String?
+  status              PrivacyRequestStatus @default(OPEN)
+  dueOn               DateTime             @db.Date
+  identityCheckedById String?
+  identityCheckedAt   DateTime?
+  identityNote        String?
+  actedById           String?
+  actedAt             DateTime?
+  closedById          String?
+  closedAt            DateTime?
+  closeNote           String?
+  createdAt           DateTime             @default(now())
+
+  @@index([status, dueOn])
+}
+
+enum AcceptanceKind {
+  PARTNER_TERMS
+  CANDIDATE_CONSENT
+}
+
+// Every wording anyone was ever shown, kept word for word under its own SHA-256.
+model LegalText {
+  hash      String         @id
+  kind      AcceptanceKind
+  version   String
+  lang      String
+  body      String
+  createdAt DateTime       @default(now())
+}
+
+// Proof of an online acceptance. Add-only, except that an erasure clears ip, deviceId and userAgent.
+model Acceptance {
+  id           String         @id @default(cuid())
+  kind         AcceptanceKind
+  partnerId    String?
+  submissionId String?
+  consentId    String?
+  textHash     String
+  version      String
+  lang         String
+  confirmed    Boolean // the page sent back the hash of the text it showed
+  ip           String?
+  deviceId     String?
+  userAgent    String?
+  acceptedAt   DateTime       @default(now())
+
+  @@index([partnerId])
+  @@index([submissionId])
+}
+
+// The Super Admin's decision on a client partner's level, for one client group, from the start of a quarter (R-11).
+model CapLevelReview {
+  id          String   @id @default(cuid())
+  clientId    String // the head of the group
+  level       Int
+  fromDate    DateTime @db.Date
+  reason      String
+  decidedById String
+  createdAt   DateTime @default(now())
+
+  @@index([clientId, fromDate])
+}
+
+enum CreditKind {
+  CREDIT_NOTE
+  REFUND
+  SET_OFF
+  WRITE_OFF
+}
+
+// A payment picked for a full check, by the partner's trust level (section 10.3).
+model PayoutAudit {
+  id          String    @id @default(cuid())
+  payoutId    String    @unique
+  payout      Payout    @relation(fields: [payoutId], references: [id])
+  level       String
+  ok          Boolean? // null until someone has checked it
+  note        String?
+  checkedById String?
+  checkedAt   DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+// One partner payment as the bank shows it, compared with the approved file (R-31).
+model BankDebit {
+  id            String    @id @default(cuid())
+  reference     String    @unique
+  amount        Int
+  debitedOn     DateTime  @db.Date
+  last4         String // of the account that received it
+  payoutId      String?   @unique // set only when a person explains which payout it was
+  explanation   String?
+  explainedById String?
+  explainedAt   DateTime?
+  createdById   String
+  createdAt     DateTime  @default(now())
+}
+
+// TDS paid to the government.
+model TdsChallan {
+  id          String   @id @default(cuid())
+  number      String   @unique
+  month       String // in which the TDS was cut, like 2026-06
+  amount      Int
+  paidOn      DateTime @db.Date
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([month])
+}
+
+// The Super Admin lets one partner go above the monthly limit, once.
+model LimitWaiver {
+  id          String   @id @default(cuid())
+  partnerId   String
+  partner     Partner  @relation(fields: [partnerId], references: [id])
+  month       String
+  reason      String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@unique([partnerId, month])
+}
+
+enum PenaltyStep {
+  WARNING
+  FORFEIT // that commission is lost, and 90 days of suspension
+  REMOVE // the account is closed; PAN, bank accounts and devices are blocked
+}
+
+// A partner, or a close relative, works for this company. They earn nothing on it, in any role (R-04).
+model ClientConnection {
+  id          String    @id @default(cuid())
+  partnerId   String
+  partner     Partner   @relation(fields: [partnerId], references: [id])
+  companyName String
+  nameKey     String
+  clientId    String?
+  client      Client?   @relation(fields: [clientId], references: [id])
+  detail      String? // who works there
+  createdById String? // empty when the partner declared it
+  endedOn     DateTime? @db.Date
+  endedById   String?
+  endReason   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([partnerId])
+}
+
+// People who work or worked at TeamLink without a login here. They cannot be partners until 12 months after leaving.
+model Employee {
+  id          String    @id @default(cuid())
+  name        String
+  phoneKey    String
+  emailKey    String?
+  leftOn      DateTime? @db.Date
+  createdById String
+  createdAt   DateTime  @default(now())
+
+  @@index([phoneKey])
+}
+
+// Keys of removed partners, so the same person cannot come back.
+model BlockedKey {
+  id        String    @id @default(cuid())
+  kind      String // PAN, BANK or DEVICE
+  value     String // a keyed hash for PAN and BANK
+  caseId    String
+  case      FraudCase @relation(fields: [caseId], references: [id])
+  liftedAt  DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([kind, value])
+}
+
+// "Someone asked me for money." Only the fraud reviewer and the Super Admin can read these.
+model ProblemReport {
+  id          String     @id @default(cuid())
+  code        String     @unique
+  kind        String
+  about       String // who it is about, as typed
+  partnerId   String?
+  partner     Partner?   @relation(fields: [partnerId], references: [id])
+  text        String
+  contactEnc  String? // name, phone and email of the reporter, encrypted
+  dueOn       DateTime   @db.Date
+  caseId      String?
+  case        FraudCase? @relation(fields: [caseId], references: [id])
+  answer      String?
+  handledById String?
+  handledAt   DateTime?
+  createdAt   DateTime   @default(now())
+
+  @@index([partnerId])
+}
+
+// A new rate, entered by one Super Admin and approved by another. Standard rates need notice (R-37);
+// a share for one job or a partner's TDS starts when approved (R-38).
+model RateChange {
+  id          String         @id @default(cuid())
+  key         String
+  subjectId   String? // the job or partner, when it is not a standard rate
+  label       String
+  oldBp       Int
+  newBp       Int
+  effectiveOn DateTime?      @db.Date
+  reason      String
+  status      ApprovalStatus @default(DRAFT)
+  createdById String
+  decidedById String?
+  decidedAt   DateTime?
+  createdAt   DateTime       @default(now())
+
+  @@index([key, status])
+}
+
+enum SmsPurpose {
+  REGISTER
+  CONSENT_LINK
+  CONSENT
+  PASSWORD
+  BANK
+}
+
+// Every SMS asked for, for the limits and as the record of each code. Never the code itself.
+model SmsMessage {
+  id        String     @id @default(cuid())
+  purpose   SmsPurpose
+  phoneKey  String
+  subject   String // what the code is for: a consent request, a user, a bank account
+  partnerId String?
+  codeHash  String?
+  tries     Int        @default(0)
+  expiresAt DateTime?
+  usedAt    DateTime?
+  failedAt  DateTime? // the provider did not take it
+  ip        String?
+  deviceId  String?
+  createdAt DateTime   @default(now())
+
+  @@index([phoneKey, purpose, createdAt])
+  @@index([createdAt])
+}
+
+// Each job a partner opened, once a day (R-34).
+model DetailView {
+  id            String   @id @default(cuid())
+  partnerId     String
+  requirementId String
+  day           DateTime @db.Date
+  createdAt     DateTime @default(now())
+
+  @@unique([partnerId, requirementId, day])
+  @@index([partnerId, day])
 }

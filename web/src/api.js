@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { lang } from './lang/index.jsx';
 
 export async function api(path, { method = 'GET', body, form } = {}) {
   let res;
@@ -38,6 +39,6 @@ const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR',
 const whole = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 export const rupees = (paise) => ((paise ?? 0) % 100 ? inr : whole).format((paise ?? 0) / 100);
 // Business dates are stored as calendar days (UTC midnight); times are shown in India time.
-export const day = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
-export const when = (v) => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '');
+export const day = (v) => (v ? new Date(v).toLocaleDateString(`${lang()}-IN`, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).replace(',', '') : '');
+export const when = (v) => (v ? new Date(v).toLocaleString(`${lang()}-IN`, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '');
 export const todayInput = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);

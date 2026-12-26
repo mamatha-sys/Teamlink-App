@@ -1,0 +1,80 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Server and browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: # a throwaway database, reachable only from this job
+          POSTGRES_USER: teamlink
+          POSTGRES_PASSWORD: teamlink
+          POSTGRES_DB: teamlink_ci_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U teamlink" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://teamlink:teamlink@localhost:5432/teamlink_ci_test
+      TEST_DATABASE_URL: postgresql://teamlink:teamlink@localhost:5432/teamlink_ci_test
+      E2E_DATABASE_URL: postgresql://teamlink:teamlink@localhost:5432/teamlink_ci_test
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: '*/package-lock.json'
+      - name: Install the server
+        working-directory: server
+        run: npm ci && npx prisma generate
+      - name: Create the tables
+        working-directory: server
+        run: npm run db:deploy
+      - name: Server tests
+        working-directory: server
+        run: npm test
+      - name: Build the web app
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Install the browser
+        working-directory: e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Browser tests
+        working-directory: e2e
+        run: npm test
+
+  audit:
+    name: Known security problems in packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # "optional" leaves out the Prisma command line, which only creates the tables
+      # and never runs inside the app. npm counts it as an optional part of @prisma/client.
+      - name: Server
+        working-directory: server
+        run: npm audit --omit=dev --omit=optional --audit-level=high
+      - name: Web
+        if: ${{ !cancelled() }}
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high

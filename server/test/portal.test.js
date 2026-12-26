@@ -2,11 +2,11 @@ import { afterAll, beforeEach, describe, expect, test } from 'vitest';
 import { codeAt, stepNow } from '../src/lib/totp.js';
 import { toCsv } from '../src/lib/csv.js';
 import {
-  agreed, app, browser, claimOf, confirmStay, consent, consentLink, daysAgo, db, entries, invoice, job, joined, latest, owns, partner, PASSWORD, payRun, pdf, person, readyInJune, receive, refer, share, staff, travel, trusted, uniquePhone, world,
+  agreed, app, browser, checked, claimOf, confirmStay, consentLink, daysAgo, db, entries, invoice, job, joined, latest, owns, partner, PASSWORD, payRun, pdf, person, readyInJune, receive, refer, sendToBank, share, staff, travel, trusted, uniquePhone, world,
 } from './helpers.js';
 import request from 'supertest';
 
-const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0]);
+const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
 
 let w;
 beforeEach(async () => { w = await world(); });
@@ -20,7 +20,7 @@ describe('signing in', () => {
     const p = await partner('FR');
     const b = browser();
     for (let i = 0; i < 5; i += 1) await b.post('/auth/partner/login', { email: p.user.email, password: 'wrong' }).expect(401);
-    await b.post('/auth/partner/login', { email: p.user.email, password: PASSWORD }).expect(423);
+    await b.post('/auth/partner/login', { email: p.user.email, password: PASSWORD }).expect(401); // looks like a wrong password to a stranger
   });
 
   test('a finance login needs its code, and a code works once', async () => {
@@ -136,7 +136,8 @@ describe('referrals and ownership', () => {
     await w.recruiter.post(`/staff/claims/${(await claimOf(a)).id}/call`, { result: 'CONFIRMED', note: 'All fine' }).expect(200);
     await w.recruiter.post(`/staff/applications/${a.id}/stage`, { to: 'SCREENING' }).expect(200);
     await w.recruiter.post(`/staff/applications/${a.id}/stage`, { to: 'INTERVIEW' }).expect(400); // photo ID not checked
-    await w.recruiter.post(`/staff/applications/${a.id}/stage`, { to: 'INTERVIEW', checked: true, note: 'Aadhaar seen' }).expect(200);
+    await checked(w, a);
+    await w.recruiter.post(`/staff/applications/${a.id}/stage`, { to: 'INTERVIEW' }).expect(200);
     expect(await mine()).toBe('Bright Mills Pvt Ltd');
   });
 
@@ -227,7 +228,7 @@ describe('consent', () => {
     await refer(w, p).expect(201);
     const link = await consentLink(w, (await latest()).id);
     await browser(p.ip).post(link, { agree: true }).expect(200);
-    expect(await signals(p.partner.id)).toEqual(['SAME_DEVICE_CONSENT']);
+    expect(await signals(p.partner.id)).toEqual(['SAME_NETWORK_CONSENT']);
     await browser().post(link, { agree: false }).expect(200);
     expect((await latest()).application.frozen).toBe(true);
   });
@@ -251,8 +252,9 @@ describe('clients', () => {
 
     const terms = { signedOn: daysAgo(2), feePercent: 10, replacementDays: 60, paymentDays: 30, referralSharePercent: 20, capPlan: 'STEP', capLevel: 1 };
     await w.recruiter.post(`/staff/clients/${client.id}/agreements`, terms, pdf).expect(400); // the client has not signed the disclosure
-    await w.recruiter.post(`/staff/clients/${client.id}/agreements`, { ...terms, capDisclosure: true }, pdf).expect(201);
+    await w.recruiter.post(`/staff/clients/${client.id}/agreements`, { ...terms, capDisclosure: true, capSignatory: 'Suresh Iyer, Director' }, pdf).expect(201);
     const draft = await db.clientAgreement.findFirst({ where: { status: 'DRAFT' } });
+    await w.recruiter.post(`/staff/clients/${client.id}/kyc`, { gstin: '36ABCCS1234F1Z5', cin: 'U15400TG2015PTC100001', directors: '01234567', registeredOn: '2015-06-10', note: 'Visited the office' }).expect(200);
     await w.admin.post(`/staff/agreements/${draft.id}/decide`, { approve: true }).expect(200);
     expect((await db.clientLead.findUnique({ where: { id: l1.id } })).status).toBe('SIGNED');
     expect((await db.ownershipClaim.findFirst()).clockStart.toISOString().slice(0, 10)).toBe(daysAgo(2));
@@ -306,6 +308,8 @@ describe('commission and payments', () => {
     await w.admin.post(`/staff/runs/${run.id}/approve`).expect(200);
     await travel('2026-06-10');
     await w.admin.post(`/staff/payouts/${row.id}/pay`, paid).expect(409); // approved it
+    await w.fin1.post(`/staff/payouts/${row.id}/pay`, paid).expect(409); // the bank file is not confirmed
+    await sendToBank(w, run.id);
     await w.fin1.post(`/staff/payouts/${row.id}/pay`, paid).expect(200);
     await w.fin1.post(`/staff/payouts/${row.id}/pay`, paid).expect(409);
     await w.fin1.post('/staff/runs').expect(409); // never twice
@@ -356,8 +360,8 @@ describe('commission and payments', () => {
     expect((await w.fin1.post('/staff/runs').expect(409)).body.error).toMatch(/fraud case/);
     await db.user.update({ where: { id: w.fraud.user.id }, data: { phoneKey: p.partner.phoneKey } });
     await w.fraud.post(`/staff/fraud/${c.id}/decide`, { confirmed: false, decision: 'Nothing to see here' }).expect(403);
-    await w.admin.post(`/staff/fraud/${c.id}/decide`, { confirmed: true, decision: 'Same phone as employee' }).expect(200);
-    expect((await db.partner.findUnique({ where: { id: p.partner.id } })).status).toBe('SUSPENDED');
+    await w.admin.post(`/staff/fraud/${c.id}/decide`, { confirmed: true, breach: 'CANDIDATE_MONEY', decision: 'The candidate paid them 5,000' }).expect(200);
+    expect((await db.partner.findUnique({ where: { id: p.partner.id } })).status).toBe('REMOVED');
   });
 
   test('one person is rewarded once in 12 months', async () => {

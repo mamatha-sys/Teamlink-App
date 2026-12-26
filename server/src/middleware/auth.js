@@ -1,4 +1,7 @@
 import { AppError, forbidden } from '../lib/errors.js';
+import { change } from '../db.js';
+import { today } from '../lib/dates.js';
+import { liftSuspensions } from '../services/penalties.js';
 import { readSession } from '../services/sessions.js';
 
 export const MFA_ROLES = ['SUPER_ADMIN', 'RECRUITER', 'FINANCE', 'FRAUD_REVIEWER'];
@@ -7,7 +10,11 @@ const signedOut = () => new AppError(401, 'Please sign in again.', { signedOut: 
 
 export function signedIn(area, { beforeSetup = false } = {}) {
   return async (req, res, next) => {
-    const s = await readSession(req, area);
+    let s = await readSession(req, area);
+    if (s?.user.partner?.suspendedUntil && s.user.partner.suspendedUntil <= today()) {
+      await change(liftSuspensions);
+      s = await readSession(req, area);
+    }
     if (!s) throw signedOut();
     req.session = s;
     req.user = s.user;
@@ -28,7 +35,13 @@ export const allow = (...roles) => (req, res, next) => {
 };
 
 export const activePartner = (...roles) => (req, res, next) => {
-  if (req.partner.status !== 'ACTIVE') throw forbidden('Your account is waiting for verification by TeamLink.');
+  if (req.partner.status !== 'ACTIVE') throw forbidden({ PENDING: 'Your account is waiting for verification by TeamLink.', ENDED: 'Your agreement with TeamLink has ended.' }[req.partner.status] ?? 'Your account is on hold.');
   if (roles.length && !roles.includes(req.partner.role)) throw forbidden('This is not part of your partner role.');
+  next();
+};
+
+// A partner on hold, removed or ended can still see their money and object to a decision.
+export const everActive = (req, res, next) => {
+  if (!['ACTIVE', 'SUSPENDED', 'REMOVED', 'ENDED'].includes(req.partner.status)) throw forbidden('Your account is waiting for verification by TeamLink.');
   next();
 };
